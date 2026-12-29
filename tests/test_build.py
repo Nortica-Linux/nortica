@@ -352,7 +352,9 @@ class BuildOutputTests(unittest.TestCase):
                                capture_output=True, text=True)
                 assets = root / "release-assets"
                 self.assertEqual((assets / (name + ".sha256")).read_text(), checksum)
-                expected = {name + ".sha256", "debianzfs-to-nortica.py"}
+                expected = {name + ".sha256"}
+                if env["GITHUB_REF_NAME"] == "v1.5.0":
+                    expected.add("debianzfs-to-nortica.py")
                 expected.update({name + ".part.000", "REASSEMBLE.txt"} if split else {name})
                 self.assertEqual({p.name for p in assets.iterdir()}, expected)
                 self.assertTrue((root / "update-feed/updates.json").exists())

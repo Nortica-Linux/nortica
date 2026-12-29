@@ -38,14 +38,35 @@ class NorticaTests(unittest.TestCase):
         builder = load(ROOT / "release/build.py")
         builder.OUT = self.root / "assets"
         with self.assertRaises(ValueError):
-            builder.build("v1.6.0")
-        builder.build("v1.5.0")
+            builder.build("invalid")
+        version = (ROOT / "lib/version").read_text().strip()
+        builder.build("v" + version)
+        if version != self.cli.BASE:
+            self.assertEqual(list(builder.OUT.iterdir()), [])
+            return
         self.assertEqual([p.name for p in builder.OUT.iterdir()], ["debianzfs-to-nortica.py"])
         self.assertTrue((self.root / "update-feed/updates.json").is_file())
         script = load(builder.OUT / "debianzfs-to-nortica.py")
         self.assertEqual(script.module("nortica").WORKFLOW, self.cli.WORKFLOW)
         self.assertEqual(script.module("upgrade-nvidia.py").ROOT, self.cli.ROOT)
         self.assertEqual(script.ASSETS["nortica"], (ROOT / "lib/nortica").read_bytes())
+
+    def test_future_release_only_builds_feed(self):
+        builder = load(ROOT / "release/build.py")
+        builder.ROOT = self.root
+        builder.OUT = self.root / "downloads"
+        for folder in ("lib", "release"):
+            (self.root / folder).mkdir()
+        (self.root / "lib/nortica").symlink_to(ROOT / "lib/nortica")
+        (self.root / "lib/version").write_text("1.10.0")
+        (self.root / "release/history.json").write_text(json.dumps(self.manifest))
+        for step in self.steps:
+            (self.root / "release" / ("update-" + step["version"] + ".py")).write_text(step["version"])
+        builder.build("v1.10.0")
+        self.assertEqual(list(builder.OUT.iterdir()), [])
+        feed = self.root / "update-feed"
+        self.assertEqual(json.loads((feed / "updates.json").read_text()), self.manifest)
+        self.assertEqual({p.name for p in feed.glob("*.py")}, {"update-1.6.0.py", "update-1.10.0.py"})
 
     def test_sequential_history(self):
         self.assertEqual(self.cli.chain(self.manifest, "1.6.0", "1.10.0"), self.steps[1:])
