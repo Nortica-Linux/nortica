@@ -1,0 +1,152 @@
+"""No host services or disks are changed by these tests."""
+from hashlib import sha256
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch, call
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load(path):
+    loader = importlib.machinery.SourceFileLoader(path.stem, str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    result = importlib.util.module_from_spec(spec)
+    loader.exec_module(result)
+    return result
+
+
+class NorticaTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.cli = load(ROOT / "lib/nortica")
+        self.cli.STATE = self.root
+        self.cli.VERSION = self.root / "version"
+        self.cli.VERSION.write_text("1.5.0\n")
+        self.migration = load(ROOT / "release/migration.py")
+        self.steps = [{"from": a, "version": b, "summary": b, "config_diff": "+ manual",
+                       "sha256": sha256(b.encode()).hexdigest()}
+                      for a, b in [("1.5.0", "1.6.0"), ("1.6.0", "1.10.0")]]
+        self.manifest = {"version": "1.10.0", "updates": self.steps}
+
+    def test_release_bundle_and_tag_guard(self):
+        builder = load(ROOT / "release/build.py")
+        builder.OUT = self.root
+        with self.assertRaises(ValueError):
+            builder.build("v1.6.0")
+        builder.build("v1.5.0")
+        script = load(self.root / "debianzfs-to-nortica.py")
+        self.assertEqual(script.module("nortica").WORKFLOW, self.cli.WORKFLOW)
+        self.assertEqual(script.module("upgrade-nvidia.py").ROOT, self.cli.ROOT)
+        self.assertEqual(script.ASSETS["nortica"], (ROOT / "lib/nortica").read_bytes())
+
+    def test_sequential_history(self):
+        self.assertEqual(self.cli.chain(self.manifest, "1.6.0", "1.10.0"), self.steps[1:])
+        for current in ("1.7.0", "1.11.0", "1.6.0-rc"):
+            with self.assertRaises(RuntimeError):
+                self.cli.chain(self.manifest, current, "1.10.0")
+        self.steps.pop(0)
+        with self.assertRaises(RuntimeError):
+            self.cli.chain(self.manifest, "1.5.0", "1.10.0")
+
+    def test_attestation_constraints(self):
+        with patch.object(self.cli, "run") as run:
+            self.cli.verify(self.root / "file", self.root / "bundle", "v1.6.0")
+            args = run.call_args.args
+            self.assertIn("--deny-self-hosted-runners", args)
+            self.assertEqual(args[args.index("--repo")+1], "Nortica-Linux/nortica")
+            self.assertEqual(args[args.index("--source-ref")+1], "refs/tags/v1.6.0")
+            self.assertEqual(args[args.index("--signer-workflow")+1],
+                             "Nortica-Linux/nortica/.github/workflows/live-image.yml")
+            self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+
+    def test_check_tampering_and_interrupted_retry(self):
+        cli = self.cli
+        commands = []
+        def run(*args, **kwargs):
+            commands.append(args)
+            if args[0] == "curl":
+                return json.dumps(dict(tag_name="v1.10.0", prerelease=False, draft=False))
+            if args[0] == "findmnt":
+                return cli.ROOT
+            if args[0] == "zpool":
+                return "ONLINE"
+            if args[-1] == "--apply" and fail:
+                raise RuntimeError("interrupted")
+        def fetch(url, path):
+            path.write_text(json.dumps(self.manifest) if path.name == "updates.json"
+                            else path.name.removeprefix("update-").removesuffix(".py"))
+        with patch.object(cli, "run", run), patch.object(cli, "fetch", fetch), \
+                patch("builtins.input", return_value="y"), patch.object(cli.shutil, "disk_usage") as disk:
+            disk.return_value.free = 1 << 20
+            with self.assertRaisesRegex(RuntimeError, "GiB"):
+                cli.preflight()
+            disk.return_value.free = 1 << 34
+            fail = True
+            cli.update(True)
+            with patch.object(cli, "verify", side_effect=RuntimeError("bad provenance")):
+                with self.assertRaisesRegex(RuntimeError, "provenance"):
+                    cli.update(False)
+            with patch.dict(self.steps[1], sha256="wrong"):
+                with self.assertRaisesRegex(RuntimeError, "digest"):
+                    cli.update(False)
+            self.assertFalse((cli.STATE / "pending").exists())
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                cli.update(False)
+            self.assertEqual(cli.installed(), "1.5.0")
+            fail = False
+            cli.update(False)
+            cli.update(False)
+            self.assertEqual(cli.installed(), "1.10.0")
+            self.assertEqual(sum(cmd[:2] == ("zfs", "snapshot") for cmd in commands), 2)
+            self.assertFalse((cli.STATE / "pending").exists())
+
+    def test_clock_requires_sync(self):
+        with patch.object(self.cli, "run", return_value="no") as run, patch("time.sleep"):
+            with self.assertRaisesRegex(RuntimeError, "RTC unchanged"):
+                self.cli.windows_time()
+            self.assertNotIn(call("timedatectl", "set-local-rtc", "1"), run.mock_calls)
+            run.return_value = "yes"
+            self.cli.windows_time()
+            run.assert_any_call("timedatectl", "set-local-rtc", "1")
+
+    def test_migration_profile_and_apt_guard(self):
+        self.assertNotIn("thunar", self.migration.packages({}))
+        desktop = self.migration.packages({"hyprland": "1", "chrony": "2"})
+        self.assertIn("thunar", desktop)
+        self.assertNotIn("systemd-timesyncd", desktop)
+        for plan in ("Remv zfs-dkms", "Inst linux-image-amd64 [6.1] (6.2)"):
+            with patch.object(self.cli, "run", return_value=plan), self.assertRaises(RuntimeError):
+                self.migration.plan(self.cli, ["apt-get"], ["curl"])
+
+    def test_stock_only_shortcuts(self):
+        for kind in ("stock", "modified", "symlink", "custom-icon", "collision"):
+            home = self.root / kind
+            directory = home / ".local/share/applications"
+            directory.mkdir(parents=True)
+            icon = home / ".local/debianzfs-config/scripts/help-shortcuts/pngs/debianzfs-help.png"
+            icon.parent.mkdir(parents=True)
+            icon.write_bytes(b"custom" if kind == "custom-icon" else b"icon")
+            old = directory / "debianzfs-help.desktop"
+            new = directory / "nortica-help.desktop"
+            if kind == "symlink":
+                old.symlink_to(home / "user-file")
+            if kind == "collision":
+                new.write_bytes(b"custom")
+            old.write_text(f"Icon={icon}\n" + ("custom" if kind == "modified" else ""))
+            m = self.migration
+            m.STOCK = {"help": (sha256(b"Icon=debianzfs-help\n").hexdigest(), sha256(b"icon").hexdigest())}
+            m.ASSETS = {new.name: b"new"}
+            m.shortcuts(home, False)
+            self.assertTrue(old.exists())
+            m.shortcuts(home, True)
+            self.assertEqual(old.exists(), kind != "stock")
+            if kind == "stock":
+                self.assertEqual(new.read_bytes(), b"new")
+            if kind == "collision":
+                self.assertEqual(new.read_bytes(), b"custom")

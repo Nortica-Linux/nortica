@@ -23,19 +23,21 @@ live_environment_check() {
 
 bundled_files_check() {
     local file
-    for file in lib/ui.sh lib/config.sh lib/target.sh \
+    for file in lib/nortica lib/install-cli lib/version lib/ui.sh lib/config.sh lib/target.sh \
         services/efisync/efisync.sh services/efisync/efisync.service \
         services/zfs-autosnap/zfs-autosnap.sh services/zfs-autosnap/zfs-autosnap-status.sh \
         services/zfs-autosnap/zfs-autosnap.service services/zfs-autosnap/jobs.conf \
         deploy/deploy.sh deploy/vars.sh deploy/scripts/debian-sources.py \
         deploy/scripts/user-setup.sh deploy/scripts/disable-live-lock.py \
-        deploy/scripts/install-tools.py \
+        deploy/scripts/enable-battery.py deploy/scripts/nvidia-repo.sh \
+        deploy/scripts/cuda-archive-keyring.gpg \
         config/deploy.sh config/noctalia/settings.toml \
         config/scripts/dotfiles/deploy.sh \
         config/scripts/noctalia/deploy.sh \
         config/scripts/help-shortcuts/deploy.sh \
         config/wallpapers/nortica.png \
         config/dotfiles/hypr/hyprland.lua \
+        config/dotfiles/hypr/profiles/{intel,amd,nvidia,nouveau,vm,vm-software}.lua \
         config/dotfiles/alacritty/alacritty.toml \
         config/dotfiles/gtk-3.0/settings.ini \
         config/dotfiles/nvim/init.lua \
@@ -74,6 +76,9 @@ source_connectivity_check() {
     for host in "$mirror_host" security.debian.org get.zfsbootmenu.org; do
         getent ahosts "$host" >/dev/null || return 1
     done
+    if [[ ${DEBIAN_DESKTOP:-false} == true && ${GPU_DRIVER:-} == nvidia ]]; then
+        https_check https://developer.download.nvidia.com/compute/cuda/repos/debian13/x86_64/InRelease || return
+    fi
     https_check "${DEBIAN_MIRROR%/}/dists/trixie/Release" \
         https://security.debian.org/debian-security/dists/trixie-security/Release \
         https://get.zfsbootmenu.org/efi/release
@@ -83,7 +88,7 @@ secure_boot_enabled() {
     local file value
     # EFI variable payload follows four attribute bytes. This needs no packages
     # and also works when mokutil is absent on the live image.
-    for file in "${1:-/sys/firmware/efi/efivars}"/SecureBoot-*; do
+    for file in "$1"/SecureBoot-*; do
         [[ -r $file ]] || continue
         value=$(od -An -j4 -N1 -tu1 "$file") || return
         [[ ${value//[[:space:]]/} == 1 ]]
@@ -206,6 +211,7 @@ reset_configuration() {
         DEBIAN_HOSTNAME DEBIAN_SUDOUSER DEBIAN_TIMEZONE DEBIAN_KEYMAP \
         DEBIAN_DESKTOP GPU_DRIVER VM_GUEST VM_SOFTWARE_RENDERING DEBIAN_ENCRYPTION \
         USER_PASSWORD ZFS_PASSPHRASE INSTALL_CONFIRMED
+    NORTICA_WINDOWS_TIME=false
     DEBIAN_ENABLE_DHCP=true
     DEBIAN_MIRROR=https://deb.debian.org/debian
 }
@@ -234,6 +240,7 @@ print_preconf_header() {
         config_row 'Hostname' "${DEBIAN_HOSTNAME:-}"
         config_row 'Username' "${DEBIAN_SUDOUSER:-}"
         config_row 'Timezone' "${DEBIAN_TIMEZONE:-}"
+        config_row 'Windows RTC' "${NORTICA_WINDOWS_TIME:-false}"
         config_row 'Console keymap' "${DEBIAN_KEYMAP:-}"
         config_row 'Networking' "NetworkManager; IPv4 DHCP: ${DEBIAN_ENABLE_DHCP:-}"
         config_row 'Desktop' "${DEBIAN_DESKTOP:-}"
@@ -345,7 +352,7 @@ get_desktop_inputs() {
     ask_bool DEBIAN_DESKTOP 'Run desktop deployment too? (y/n) [Y]' y
     [[ $DEBIAN_DESKTOP == true ]] || return 0
     while :; do
-        ask GPU_DRIVER 'GPU profile (intel/amd/nvidia/nouveau/vm) [intel]:' intel
+        ask GPU_DRIVER 'GPU profile (intel/amd/nvidia/nouveau/vm, nvidia requires Turing+) [intel]:' intel
         case $GPU_DRIVER in intel|amd|nvidia|nouveau|vm) break ;; esac
     done
     VM_GUEST=none
@@ -368,7 +375,7 @@ valid_swap() { [[ $1 =~ ^[0-9]{1,4}$ || ${1,,} == none ]]; }
 valid_mirror() { [[ $1 =~ ^https?://[A-Za-z0-9./:_-]+$ ]]; }
 
 get_inputs() {
-    ask_validated DEBIAN_KEYMAP 'Console keyboard (e.g. de, de-latin1, us) [de]:' validate_keymap de
+    ask_validated DEBIAN_KEYMAP 'Keyboard for console and desktop (de, us, etc.) [de]:' validate_keymap de
     apply_keymap
     ask_bool DEBIAN_ENABLE_DHCP 'Enable IPv4 DHCP on Ethernet? (y/n) [Y]' y
     ask_validated DEBIAN_DISK1 'Whole disk to ERASE (full /dev/path):' whole_disk
@@ -389,6 +396,7 @@ get_inputs() {
     ask_validated DEBIAN_HOSTNAME 'Hostname:' validate_hostname
     ask_validated DEBIAN_SUDOUSER 'Username:' validate_username
     ask_validated DEBIAN_TIMEZONE 'Timezone [Europe/Vienna]:' validate_timezone Europe/Vienna
+    ask_bool NORTICA_WINDOWS_TIME 'Dual booting Windows? Use local time for the hardware clock (y/n) [N]' n
     get_desktop_inputs
     get_secret USER_PASSWORD 'Account password'
     if [[ $DEBIAN_ENCRYPTION == true ]]; then

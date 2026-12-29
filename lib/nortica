@@ -1,0 +1,220 @@
+#!/usr/bin/python3 -I
+"""Nortica release and clock management."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+REPO = "Nortica-Linux/nortica"
+RELEASES = f"https://github.com/{REPO}/releases"
+WORKFLOW = REPO + "/.github/workflows/live-image.yml"
+ROOT = "zroot/ROOT/debian"
+STATE = Path("/var/lib/nortica")
+VERSION = Path("/etc/nortica-release")
+GH = Path("/usr/lib/nortica/gh")
+BASE = "1.5.0"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def run(*args, capture=False, **kwargs):
+    result = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None, **kwargs)
+    if capture:
+        return result.stdout.strip()
+
+
+def atomic(path, value):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as temp:
+        temp.write(value + "\n")
+        temp.flush()
+        os.fsync(temp.fileno())
+    os.chmod(temp.name, 0o644)
+    os.replace(temp.name, path)
+
+
+def version(value):
+    require(re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", value, re.ASCII),
+            "Invalid stable release version")
+    return tuple(map(int, value.split(".")))
+
+
+def installed():
+    require(VERSION.is_file(), "Missing Nortica baseline. See the migration guide.")
+    current = VERSION.read_text().strip()
+    require(version(current) >= version(BASE), "Unsupported Nortica baseline")
+    return current
+
+
+@contextlib.contextmanager
+def lock():
+    STATE.mkdir(mode=0o755, exist_ok=True)
+    with (STATE / "lock").open("a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def preflight():
+    for path in ("/", "/boot", "/etc", "/usr", "/var/lib/dpkg", "/var/lib/nortica"):
+        require(run("findmnt", "-nro", "SOURCE", "-T", path, capture=True) == ROOT,
+                f"Expected {ROOT} at {path}")
+    require(run("zpool", "list", "-Ho", "health", "zroot", capture=True) == "ONLINE",
+            "Check zpool status first")
+    require(not run("dpkg", "--audit", capture=True), "Repair unfinished package operations first")
+    require(shutil.disk_usage("/").free >= 3 * 1024**3, "Need at least 3 GiB free")
+    run("apt-get", "check")
+
+
+def begin(target):
+    pending = STATE / "pending"
+    if pending.exists():
+        recorded, snap = pending.read_text().split()
+        require(recorded == target, f"Finish interrupted update to {recorded} first")
+        run("zfs", "list", "-t", "snapshot", snap)
+    else:
+        snap = f"{ROOT}@before-nortica-{target}-{time.time_ns()}"
+        run("zfs", "snapshot", snap)
+        atomic(pending, f"{target} {snap}")
+    print("Recovery snapshot", snap, flush=True)
+
+
+def finish(target):
+    run("apt-get", "check")
+    require(not run("dpkg", "--audit", capture=True), "Incomplete package transaction")
+    atomic(STATE / target, (STATE / "pending").read_text().strip())
+    atomic(VERSION, target)
+    (STATE / "pending").unlink()
+
+
+def fetch(url, destination):
+    return run("curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+               "-fsSL", "--retry", "2", "--max-time", "180", "-o", destination,
+               "-w", "%{url_effective}", url, capture=True)
+
+
+def verify(path, bundle, tag):
+    run(GH, "attestation", "verify", path, "--bundle", bundle, "--repo", REPO,
+        "--signer-workflow", WORKFLOW, "--source-ref", "refs/tags/" + tag,
+        "--deny-self-hosted-runners", "--predicate-type", "https://slsa.dev/provenance/v1",
+        env={"PATH": "/usr/bin:/bin", "HOME": str(path.parent), "GH_NO_UPDATE_NOTIFIER": "1"})
+
+
+def chain(manifest, current, latest):
+    previous = BASE
+    pending = []
+    known = {BASE}
+    for entry in manifest["updates"]:
+        target = entry["version"]
+        require(version(target) > version(previous) and entry["from"] == previous,
+                "Non-contiguous release history")
+        known.add(target)
+        previous = target
+        if version(target) > version(current):
+            pending.append(entry)
+    require(manifest["version"] == previous == latest and current in known,
+            "Incomplete history or downgrade attempt")
+    return pending
+
+
+def update(check):
+    current = installed()
+    marker = STATE / "pending"
+    if marker.exists() and marker.read_text().split()[0] == current and not check:
+        marker.unlink()  # Interrupted after the atomic version commit.
+    print("Installed Nortica", current, flush=True)
+    with tempfile.TemporaryDirectory() as directory:
+        work = Path(directory)
+        latest = json.loads(run("curl", "-q", "-fsS", "--max-time", "30",
+                             f"https://api.github.com/repos/{REPO}/releases/latest",
+                             capture=True))
+        tag = latest["tag_name"]
+        require(tag.startswith("v") and not latest["prerelease"] and not latest["draft"],
+                "Expected a stable public release")
+        version(tag[1:])
+        base = f"{RELEASES}/download/{tag}/"
+        bundle = work / "attestations.jsonl"
+        fetch(base + bundle.name, bundle)
+        manifest = work / "updates.json"
+        fetch(base + manifest.name, manifest)
+        verify(manifest, bundle, tag)
+        steps = chain(json.loads(manifest.read_text()), current, tag[1:])
+        if not steps:
+            print("Nortica is up to date.")
+            return
+        for step in steps:
+            target = step["version"]
+            script = work / f"update-{target}.py"
+            fetch(base + script.name, script)
+            verify(script, bundle, tag)
+            require(hashlib.sha256(script.read_bytes()).hexdigest() == step["sha256"],
+                    "Update digest mismatch")
+            print(target, step["summary"], step["config_diff"], sep="\n", flush=True)
+        if check or input("Apply these updates? [y/N] ").strip().lower() != "y":
+            return
+        for step in steps:
+            target = step["version"]
+            script = work / f"update-{target}.py"
+            preflight()
+            run(sys.executable, "-I", script, "--check")
+            begin(target)
+            run(sys.executable, "-I", script, "--apply")
+            run(sys.executable, "-I", script, "--verify")
+            finish(target)
+            print("Installed", target, flush=True)
+        print("Review the configuration suggestions above. Reboot after driver updates.")
+
+
+def windows_time():
+    run("timedatectl", "set-ntp", "true")
+    for _ in range(30):
+        if run("timedatectl", "show", "-p", "NTPSynchronized", "--value", capture=True) == "yes":
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("NTP enabled but synchronization is pending. Reconnect and retry. RTC unchanged.")
+    run("timedatectl", "set-local-rtc", "1")
+    require(run("timedatectl", "show", "-p", "LocalRTC", "--value", capture=True) == "yes",
+            "Could not enable local RTC")
+    run("timedatectl", "status")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--version", action="store_true", help="show installed release")
+    group.add_argument("--check", action="store_true", help="preview distribution updates")
+    group.add_argument("--update", action="store_true", help="apply distribution fixes")
+    group.add_argument("--enable-windows-time", action="store_true", help="sync time and set the RTC to local time")
+    args = parser.parse_args()
+    if args.version:
+        print("Nortica", installed())
+    elif args.check:
+        update(True)
+    elif os.geteuid():
+        os.execv("/usr/bin/sudo", ["sudo", "/usr/bin/nortica", *sys.argv[1:]])
+    else:
+        os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+        with lock():
+            if args.enable_windows_time:
+                windows_time()
+            else:
+                update(False)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, RuntimeError, subprocess.CalledProcessError, KeyError, ValueError, EOFError) as error:
+        sys.exit(f"Nortica stopped: {error}. If interrupted during installation, check /var/lib/nortica/pending before rebooting.")
+

@@ -22,6 +22,7 @@ source /etc/os-release
     echo 'Build in a Debian 13 Trixie environment.' >&2
     exit 1
 }
+
 CONFIG_VERSION=${NORTICA_CONFIG_VERSION:?Build via make iso; set CONFIG_VERSION in Makefile.}
 
 # Cache package downloads across disposable container runs.
@@ -37,8 +38,8 @@ apt-get install -y --no-install-recommends ca-certificates curl git
 # shellcheck source=image/config.sh
 source "$IMAGE_ROOT/config.sh"
 prepare_config_source "$CONFIG_VERSION" "$CONFIG_SOURCE_DIR"
-if grep -qi thunar "$CONFIG_SOURCE_DIR/dotfiles/hypr/hyprland.lua"; then
-    echo 'Selected config still launches Thunar. Publish the sms config and update CONFIG_VERSION before building.' >&2
+if ! grep -qi thunar "$CONFIG_SOURCE_DIR/dotfiles/hypr/hyprland.lua"; then
+    echo 'Selected config lacks the Nortica Thunar integration.' >&2
     exit 1
 fi
 
@@ -61,6 +62,7 @@ curl --fail --location --retry 3 --output "$BUILD_ROOT/nickh-archive-keyring.deb
 curl --fail --location --retry 3 --output /etc/apt/sources.list.d/noctalia-trixie.sources \
     https://pkg.noctalia.dev/deb/noctalia-trixie.sources
 dpkg -i "$BUILD_ROOT/nickh-archive-keyring.deb"
+bash "$ROOT/deploy/scripts/nvidia-repo.sh"
 apt-get update
 
 backports_packages=("${BACKPORTS_PACKAGES[@]/%//trixie-backports}")
@@ -88,7 +90,9 @@ done
 apt-get --download-only --reinstall -o "Dir::Cache::archives=$APT_CACHE" \
     -o APT::Get::Assume-Yes=true install linux-image-amd64 linux-headers-amd64
 
-# Resolve target packages before installed build helpers constrain the solver.
+# Resolve the target package sets in a minimal Trixie environment. Installing
+# live-build helpers first can make their installed library versions constrain
+# the target dependency solver, even though the installer target is fresh.
 apt-get install -y --no-install-recommends \
     live-build debootstrap xorriso squashfs-tools syslinux-common isolinux \
     grub-pc-bin grub-efi-amd64-bin dpkg-dev apt-utils git rsync python3 python3-pil
@@ -101,7 +105,6 @@ find "$APT_CACHE" -maxdepth 1 -type f -name '*.deb' -exec cp -n -t "$REPO_ROOT/p
     cd "$REPO_ROOT"
     dpkg-scanpackages pool /dev/null > Packages
 )
-python3 "$ROOT/deploy/scripts/install-tools.py" --download-only --cache "$REPO_ROOT/tools"
 gzip -9 -c "$REPO_ROOT/Packages" > "$REPO_ROOT/Packages.gz"
 apt-ftparchive \
     -o APT::FTPArchive::Release::Origin=Nortica \
@@ -121,22 +124,25 @@ mapfile -t live_packages < <(bash "$IMAGE_ROOT/package-manifest.sh" live)
 printf '%s\n' "${live_packages[@]}" > "$CONFIG_ROOT/config/package-lists/nortica.list.chroot"
 printf 'deb http://deb.debian.org/debian %s-backports main contrib non-free non-free-firmware\n' \
     "$RELEASE" > "$CONFIG_ROOT/config/archives/debian-backports.list.chroot"
-rsync -a --exclude='/.git/' --exclude='/AGENTS.md' --exclude='/dist/' \
-    --exclude='/.build/' --exclude='/iso/' \
-    --exclude='/tests/' --exclude='/image/' --exclude='__pycache__/' --exclude='*.pyc' \
-    --exclude='/.image-build-work/' \
-    --exclude='/.agents/' --exclude='/.aws/' --exclude='/.codex/' \
-    "$ROOT/" "$CONFIG_ROOT/config/includes.chroot/opt/nortica-install/"
-rm -rf "$CONFIG_ROOT/config/includes.chroot/opt/nortica-install/config"
+# Only stage installer inputs. Local build outputs and unrelated checkout files
+# must never become part of the live filesystem.
+installer="$CONFIG_ROOT/config/includes.chroot/opt/nortica-install"
+rsync -a --exclude='__pycache__/' --exclude='*.pyc' \
+    "$ROOT"/{LICENSE,README.md,step-by-step.md,install.sh,lib,services,deploy} "$installer/"
 git clone --local --no-hardlinks "$CONFIG_SOURCE_DIR" \
-    "$CONFIG_ROOT/config/includes.chroot/opt/nortica-install/config"
+    "$installer/config"
+(
+    source "$installer/install.sh"
+    bundled_files_check
+)
 git clone --local --no-hardlinks "$CONFIG_SOURCE_DIR" \
     "$CONFIG_ROOT/config/includes.chroot/opt/nortica-config"
-install -D -m 644 "$ROOT/branding/app-icon-dark-512.png" \
+install -D -m 644 "$ROOT/branding/nortica-install.png" \
     "$CONFIG_ROOT/config/includes.chroot/usr/share/pixmaps/nortica-install.png"
 install -D -m 644 "$IMAGE_ROOT/live-assets/nortica-install.desktop" \
     "$CONFIG_ROOT/config/includes.chroot/usr/share/nortica-live/nortica-install.desktop"
-install -d "$CONFIG_ROOT/config/includes.chroot/opt/nortica-install/cache"
+bash "$ROOT/lib/install-cli" --cache "$installer/lib/cache"
+install -d "$installer/cache"
 cp -a "$REPO_ROOT/." "$CONFIG_ROOT/config/includes.chroot/opt/nortica-install/cache/"
 cat > "$CONFIG_ROOT/config/hooks/normal/0100-nortica-live.hook.chroot" <<'HOOK'
 #!/bin/bash
@@ -144,7 +150,7 @@ set -Eeuo pipefail
 set +x
 getent group sudo >/dev/null || groupadd sudo
 id liveuser >/dev/null 2>&1 || useradd --create-home --groups sudo --shell /bin/bash liveuser
-systemctl --root=/ --no-reload enable NetworkManager.service
+systemctl --root=/ --no-reload enable NetworkManager.service systemd-timesyncd.service
 systemctl --root=/ --no-reload disable \
     systemd-networkd.service systemd-networkd.socket \
     systemd-networkd-wait-online.service systemd-resolved.service networking.service
@@ -183,6 +189,7 @@ git -C /home/liveuser/.local/nortica-config config branch.main.remote origin
 git -C /home/liveuser/.local/nortica-config config branch.main.merge refs/heads/main
 chown -R liveuser:liveuser /home/liveuser/.local/nortica-config
 GPU_DRIVER=intel VM_GUEST=none VM_SOFTWARE_RENDERING=false \
+    NORTICA_KEYMAP=de,us \
     NORTICA_CONFIG_DIR=/home/liveuser/.local/nortica-config \
     bash /opt/nortica-install/deploy/deploy.sh --chroot liveuser
 python3 /opt/nortica-install/deploy/scripts/disable-live-lock.py \
@@ -229,8 +236,13 @@ while [[ -e $ROOT/iso/$filename || -L $ROOT/iso/$filename ||
 done
 output=$(mktemp -d "$ROOT/iso/.publish.XXXXXX")
 trap 'rm -rf -- "$output"' EXIT
-find "$CONFIG_ROOT" -maxdepth 1 -type f -name '*.iso' -exec install -m 644 {} "$output/$filename" \;
-[[ -s "$output/$filename" ]] || { echo 'live-build produced no ISO.' >&2; exit 1; }
+shopt -s nullglob
+images=("$CONFIG_ROOT"/*.iso)
+[[ ${#images[@]} == 1 && -s ${images[0]} ]] || {
+    echo 'Expected exactly one nonempty ISO from live-build.' >&2
+    exit 1
+}
+install -m 644 "${images[0]}" "$output/$filename"
 (
     cd "$output"
     sha256sum "$filename" > "$filename.sha256"

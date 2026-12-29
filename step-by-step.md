@@ -20,8 +20,10 @@
    is enabled, reboot and disable it in UEFI firmware before continuing.
 4. Answer each question. Select whole disks you intend to **erase**. A mirror
    uses two distinct disks; swap is optional (`0`/`none` disables it). Select
-   ZFS encryption (default yes), hostname, account and timezone. The console
-   keyboard question does not change Hyprland's German/Bone layout.
+   ZFS encryption (default yes), hostname, account and timezone. The keyboard choice
+   also applies to Hyprland. Choose Windows time only if Windows uses a local
+   hardware clock. NTP is enabled either way. This option does not protect
+   partitions on selected disks. Keep the Windows disk out of the erase list.
 5. Choose whether to deploy the desktop (default yes). If enabled, select a
    GPU profile; VM mode also offers guest integration and software rendering.
    Automatic VM detection happens in the live environment. Both clean and
@@ -45,9 +47,8 @@
    log in using your configured username and account password.
 10. With desktop deployment, log in on TTY1: Hyprland starts after the normal
     login. Exiting returns to your shell. Other TTYs and SSH remain shells.
-    Keep `~/.local/nortica-config`. After `git pull`, run
-    `~/.local/nortica-config/deploy.sh` as your regular user to refresh the
-    links and desktop shortcuts. Saved graphics settings are in
+    Keep `~/.local/nortica-config`. Run `nortica --update` for system fixes.
+    Review suggested configuration changes manually. Saved graphics settings are in
     `~/.local/state/nortica/settings.sh`.
 
 If installation fails, read the failed stage and complete live log before

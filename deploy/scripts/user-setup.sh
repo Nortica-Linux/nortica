@@ -7,7 +7,7 @@ REPO_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$REPO_DIR/vars.sh"
 CONFIG_DIR=${XDG_CONFIG_HOME:-$HOME/.config}
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/nortica
-printf 'Installing user configuration from Nortica config...\n'
+printf 'Installing user configuration from nortica-config...\n'
 CONFIG_REPO_DIR=${NORTICA_CONFIG_DIR:-$HOME/.local/nortica-config}
 [[ -x $CONFIG_REPO_DIR/deploy.sh ]] || {
     printf 'Missing config repository or deploy script: %s/deploy.sh\n' "$CONFIG_REPO_DIR" >&2
@@ -25,13 +25,19 @@ mkdir -p -- "$CONFIG_DIR/nortica"
 # Replace the old generated file as well as a previous profile selection.
 ln -sfnT -- "$profile_path" "$CONFIG_DIR/nortica/graphics.lua"
 
-"$CONFIG_REPO_DIR/deploy.sh"
-# Set defaults only when the system tools have been installed.
-if [[ -f /usr/local/share/applications/sms.desktop ]]; then
-    xdg-mime default sms.desktop inode/directory
-    xdg-mime default dzi.desktop image/png image/jpeg image/bmp image/gif
-    xdg-mime default mzp.desktop application/pdf
+# Keep the layout outside the linked config so config updates preserve it.
+if [[ -n ${NORTICA_KEYMAP:-} ]]; then
+    layout=$NORTICA_KEYMAP
+    case $layout in
+        de-latin1*) layout=de ;;
+        us-*) layout=us ;;
+        de,us) ;; # Live session
+        *) [[ $layout =~ ^[a-zA-Z0-9_-]+$ ]] || exit 1 ;;
+    esac
+    printf '%s\n' "$layout" > "$CONFIG_DIR/nortica/keyboard"
 fi
+
+"$CONFIG_REPO_DIR/deploy.sh"
 # Shared by installed desktops and the live image, running as the owning user.
 python3 "$REPO_DIR/scripts/enable-battery.py" \
     "${XDG_STATE_HOME:-$HOME/.local/state}/noctalia/settings.toml"
@@ -44,18 +50,4 @@ VM_SOFTWARE_RENDERING=$VM_SOFTWARE_RENDERING
 USERSHELL=$USERSHELL
 EOF
 chmod 600 "$STATE_DIR/settings.sh"
-# A managed block in .zprofile runs only once per interactive login on TTY1.
-# Do not exec: ending Hyprland returns to the same shell. No automatic login.
-if ! grep -q '^# BEGIN nortica TTY1$' "$HOME/.zprofile" 2>/dev/null; then
-    cat >> "$HOME/.zprofile" <<'EOF'
-
-# BEGIN nortica TTY1
-if [[ -o interactive && -o login && -z ${SSH_CONNECTION:-} && -z ${SSH_TTY:-} &&
-      -z ${DISPLAY:-} && -z ${WAYLAND_DISPLAY:-} && -z ${HYPRLAND_INSTANCE_SIGNATURE:-} &&
-      ${SHLVL:-1} -eq 1 && $(tty) == /dev/tty1 ]]; then
-    start-hyprland
-fi
-# END nortica TTY1
-EOF
-fi
 printf 'User resources configured for %s in %s.\n' "$(id -un)" "$HOME"

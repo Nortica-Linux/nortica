@@ -17,7 +17,7 @@ class HyprlandTests(unittest.TestCase):
     @unittest.skipUnless(LUA, "Lua interpreter required")
     def test_callbacks(self):
         with tempfile.TemporaryDirectory() as temporary:
-            subprocess.run([LUA, str(CONFIG / "tests/hyprland.lua"),
+            subprocess.run([LUA, str(REPO / "tests/hyprland.lua"),
                             str(CONFIG / "dotfiles/hypr/hyprland.lua")],
                            env=dict(os.environ, XDG_CONFIG_HOME=temporary), check=True)
 
@@ -27,8 +27,10 @@ class HyprlandTests(unittest.TestCase):
             home = Path(temporary)
             checkout = home / "config-repo"
             shutil.copytree(PROFILES, checkout / "dotfiles/hypr/profiles")
+            shutil.copytree(CONFIG / "dotfiles/zsh", checkout / "dotfiles/zsh")
+            shutil.copytree(CONFIG / "scripts/dotfiles", checkout / "scripts/dotfiles")
             deploy = checkout / "deploy.sh"
-            deploy.write_text('#!/bin/sh\ntest "$(id -u)" != 0\n')
+            deploy.write_text('#!/bin/sh\nexec bash "$(dirname "$0")/scripts/dotfiles/deploy.sh"\n')
             deploy.chmod(0o755)
             settings = home / ".local/state/noctalia/settings.toml"
             settings.parent.mkdir(parents=True)
@@ -46,10 +48,18 @@ class HyprlandTests(unittest.TestCase):
                     env = dict(os.environ, HOME=str(home),
                                XDG_CONFIG_HOME=str(home / ".config"),
                                XDG_STATE_HOME=str(home / ".local/state"),
+                               NORTICA_SKIP_OPTIONAL_ASSETS="true",
                                NORTICA_CONFIG_DIR=str(checkout), GPU_DRIVER=gpu,
+                               NORTICA_KEYMAP={"intel": "us", "amd": "de-latin1", "vm": "de,us"}.get(gpu, "de"),
                                VM_GUEST="none", VM_SOFTWARE_RENDERING=str(software).lower())
                     subprocess.run(["bash", str(REPO / "deploy/scripts/user-setup.sh")],
                                    env=env, check=True, capture_output=True, text=True)
+                    expected_layout = {"intel": "us", "vm": "de,us"}.get(gpu, "de")
+                    self.assertEqual(selection.with_name("keyboard").read_text().strip(), expected_layout)
+                    if LUA:
+                        subprocess.run([LUA, str(REPO / "tests/hyprland.lua"),
+                                        str(CONFIG / "dotfiles/hypr/hyprland.lua"), expected_layout],
+                                       env=env, check=True, capture_output=True)
                     self.assertTrue(selection.is_symlink())
                     self.assertEqual(selection.resolve(), checkout / "dotfiles/hypr/profiles" / f"{expected}.lua")
                     self.assertEqual(selection.lstat().st_uid, os.getuid())
@@ -57,7 +67,10 @@ class HyprlandTests(unittest.TestCase):
                     state = home / ".local/state/nortica/settings.sh"
                     self.assertIn(f"GPU_DRIVER={gpu}\n", state.read_text())
                     self.assertEqual(state.stat().st_mode & 0o777, 0o600)
-            self.assertEqual((home / ".zprofile").read_text().count("# BEGIN nortica TTY1"), 1)
+            profile = home / ".zprofile"
+            self.assertTrue(profile.is_symlink())
+            self.assertEqual(profile.read_bytes(), (CONFIG / "dotfiles/zsh/zprofile").read_bytes())
+            self.assertEqual(profile.read_text().count("start-hyprland"), 1)
             selection.unlink()
             (checkout / "dotfiles/hypr/profiles/intel.lua").unlink()
             result = subprocess.run(["bash", str(REPO / "deploy/scripts/user-setup.sh")],

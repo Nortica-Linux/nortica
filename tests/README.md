@@ -1,6 +1,6 @@
 # Validation
 
-Latest recorded checks: [2026-11-26](validation-20261126.md).
+Historical checks: [2026-11-26](validation-20261126.md).
 
 ## Host-safe tests
 

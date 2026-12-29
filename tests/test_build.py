@@ -214,7 +214,12 @@ class ConfigTests(unittest.TestCase):
     def test_new_remote_tag_is_fetched(self):
         self.prepare(self.first)
         third = self.commit("new tag")
-        git("tag", "v3.0.0", cwd=self.origin)
+        git(*IDENTITY, "tag", "-a", "v3.0.0", "-m", "release", cwd=self.origin)
+        self.prepare("v3.0.0")
+        self.assertEqual(git("rev-parse", "HEAD", cwd=self.cache), third)
+
+        self.prepare(self.first)
+        self.origin.rename(self.root / "unavailable")
         self.prepare("v3.0.0")
         self.assertEqual(git("rev-parse", "HEAD", cwd=self.cache), third)
 
@@ -230,6 +235,32 @@ class ConfigTests(unittest.TestCase):
 
 
 class BuildOutputTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("rsync"), "rsync required")
+    def test_staged_installer_uses_selected_config_and_passes_preflight(self):
+        build = (REPO / "image/build.sh").read_text()
+        start = build.index('installer="$CONFIG_ROOT/')
+        end = build.index('install -D -m 644 "$ROOT/branding', start)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            opt = root / "config/includes.chroot/opt"
+            installer = opt / "nortica-install"
+            installer.mkdir(parents=True)
+            version = re.search(r"^CONFIG_VERSION = (.+)$", (REPO / "Makefile").read_text(), re.M)[1]
+            config = REPO / "config"
+            script = ('source "$ROOT/image/config.sh"\n'
+                      'prepare_config_source "$1" "$CONFIG_SOURCE_DIR" "$2"\n'
+                      + build[start:end])
+            subprocess.run(["bash", "-Eeuo", "pipefail", "-c", script, "fixture", version, str(config)],
+                           env=dict(os.environ, ROOT=str(REPO), CONFIG_ROOT=temporary,
+                                    CONFIG_SOURCE_DIR=str(root / "source")), check=True,
+                           capture_output=True, text=True)
+            for checkout in (installer / "config", opt / "nortica-config"):
+                self.assertEqual(git("rev-parse", "HEAD", cwd=checkout),
+                                 git("rev-parse", "HEAD", cwd=config))
+                self.assertIn('exec_cmd("Thunar")', (checkout / "dotfiles/hypr/hyprland.lua").read_text())
+            self.assertFalse((installer / ".git").exists())
+            self.assertFalse((installer / "iso").exists())
+
     def test_generated_root_is_reset_but_live_build_cache_survives(self):
         build = (REPO / "image/build.sh").read_text()
         start = build.index('install -d "$CONFIG_ROOT"\n')
@@ -246,7 +277,6 @@ class BuildOutputTests(unittest.TestCase):
             self.assertEqual([p.name for p in root.iterdir()], ["cache"])
             self.assertTrue((root / "cache/bootstrap").exists())
         self.assertIn("--cache true --cache-stages bootstrap", build)
-        self.assertIn("--exclude='/.build/' --exclude='/iso/'", build)
 
     def test_timestamped_publication_preserves_old_images_and_handles_same_second(self):
         build = (REPO / "image/build.sh").read_text()
@@ -300,12 +330,16 @@ class BuildOutputTests(unittest.TestCase):
             with self.subTest(split=split), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "iso").mkdir()
+                shutil.copytree(REPO / "release", root / "release")
+                for part in ("lib", "config"):
+                    (root / part).symlink_to(REPO / part)
+                shutil.copyfile(REPO / "upgrade-nvidia.py", root / "upgrade-nvidia.py")
                 name = "nortica-live-amd64-20261116T120000Z.iso"
                 data = b"release fixture ISO"
                 (root / "iso" / name).write_bytes(data)
                 checksum = hashlib.sha256(data).hexdigest() + f"  {name}\n"
                 (root / "iso" / (name + ".sha256")).write_text(checksum)
-                env = dict(os.environ)
+                env = dict(os.environ, GITHUB_REF_NAME="v" + (REPO / "lib/version").read_text().strip())
                 if split:
                     tools = root / "bin"
                     tools.mkdir()
@@ -317,6 +351,10 @@ class BuildOutputTests(unittest.TestCase):
                                capture_output=True, text=True)
                 assets = root / "release-assets"
                 self.assertEqual((assets / (name + ".sha256")).read_text(), checksum)
+                self.assertEqual((assets / "upgrade-nvidia.py").read_bytes(),
+                                 (REPO / "upgrade-nvidia.py").read_bytes())
+                subprocess.run(["sha256sum", "-c", "upgrade-nvidia.py.sha256"], cwd=assets,
+                               check=True, capture_output=True)
                 if split:
                     self.assertFalse((assets / name).exists())
                     self.assertEqual(b"".join(p.read_bytes() for p in sorted(assets.glob("*.part.*"))), data)

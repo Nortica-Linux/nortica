@@ -1,42 +1,83 @@
-# Image build
+# Nortica live image
 
-`make` / `make iso` runs the builder in a disposable privileged Debian 13
-container. Source is mounted read-only; only `.build/` and `iso/` are writable.
-Build and clean operations share a lock and cannot run concurrently.
+`build.sh` builds the amd64 Debian 13 Trixie UEFI live ISO. The live desktop is
+configured by `deploy/deploy.sh`, package arrays in `deploy/vars.sh`, and the
+selected [Nortica configuration](https://github.com/Nortica-Linux/config).
+Live and installed users receive the same config commit. The builder checks
+that the selected Hyprland configuration includes Thunar.
+The live session uses the Intel
+profile for its generic Mesa desktop; the ISO's local APT repository includes
+all five installer GPU profiles, including both VM guest integrations.
+The builder uses NVIDIA’s signed Debian 13 repository to cache the driver.
+Only targets selecting `nvidia` enable that repository for updates.
+The live user's Noctalia session uses the bundled plugin-free Gruvbox settings
+and Nortica wallpaper at `/opt/media/wall/nortica.png`.
+NetworkManager starts with wired DHCP, and `wpa_supplicant` provides Wi-Fi
+configuration through Noctalia's network panel. The image restores
+`/etc/resolv.conf` at boot as a link to NetworkManager's runtime resolver file.
+Noctalia auto-lock is disabled for the autologin live user. **Nortica Help**
+opens the documentation site, and **Nortica Ticket** opens the Nortica
+GitHub issue form; both have bundled icons and are also installed in the
+system built by the installer. A live-only **Nortica Install** application
+launcher opens the installer in Alacritty and leaves the terminal open when it
+exits. It is available from the Hyprland app launcher and is not placed in a
+desktop folder.
 
-- `CONFIG_VERSION` in `Makefile`: config release tag or commit.
-  Set it to `latest` to fetch config's current `main`.
-- `.build/`: downloaded packages, config checkout, bootstrap archive and
-  live-build caches. Generated roots are rebuilt so configuration changes apply.
-- `iso/`: UTC-timestamped ISOs and matching `.iso.sha256` files, owned by the
-  invoking user. Earlier builds are never overwritten; same-second collisions
-  receive a numeric suffix.
-- `make clean`: removes `.build/`, including root-owned files; preserves `iso/`.
-  Shared Docker images are not deleted.
+The ISO's GRUB and Syslinux menus use the selected config release's
+`wallpapers/nortica.png`. `prepare-boot-menu.py` uses Pillow in the build
+container to generate fitted, dimmed 800×600 GRUB and 640×480 Syslinux
+backgrounds; readable menu templates are under `image/boot-menu/`. Ordinary
+live-build menu entries, firmware settings, and recovery options are retained.
 
-Both live and installed desktops use the selected config commit. The developer's
-submodule checkout is not changed. Packages are resolved at build time; builds
-are not byte-for-byte reproducible. A failed build does not publish an image.
+The live system uses Debian's stock Plymouth `spinner` theme with `quiet splash`.
+The image hook selects the theme and rebuilds its initramfs. The same theme is
+installed for clean and desktop target installations, before their final
+initramfs rebuild. It does not use the wallpaper. Press Escape for boot output.
+Installed systems retain the existing ZFSBootMenu selection and encryption
+unlock screens before Plymouth starts; no ZFSBootMenu EFI image is customized.
+Graphical output depends on the firmware/framebuffer and GPU driver. Preparing
+these files does not update an existing ISO; rebuild the image to include them.
 
-Desktop packages are listed in [`deploy/vars.sh`](../deploy/vars.sh). Boot menus
-are under [`boot-menu/`](boot-menu/). The live account is `liveuser`; installed
-accounts do not autologin.
+Intel Wi-Fi, Realtek and MediaTek firmware are included in the live image
+and installed by default in both clean and desktop targets. Noctalia's bar
+shows the battery widget between brightness and the session menu in live
+and installed desktops (battery information requires supported hardware).
 
-`image/build.sh` is the internal container entry point. Use Make rather than
-running it on a workstation: it changes APT sources and installs packages.
+When installing with a custom Debian mirror, the installer downloads a fresh
+bootstrap from that mirror. The bundled bootstrap archive is only used with
+its matching `https://deb.debian.org/debian` mirror; its APT indexes cannot be
+reused with a different mirror hostname or path.
 
-## Releases
+The image also contains the installer and a tarball for debootstrap's Debian
+base packages. During installation, the ISO is mounted read-only into the
+target chroot and APT pins its matching package repository, so base, kernel,
+ZFS and desktop packages use the bundled archives. A standard Debian live
+image without this cache follows the existing mirror-based installation path.
 
-Pushing a `v*` tag runs [the image workflow](../.github/workflows/live-image.yml)
-and publishes the ISO and checksums. Large images are split into numbered
-assets. Download every part and the matching `.iso.sha256` file. Using the
-actual timestamped image name:
+## Build and verify
 
-```sh
-image=nortica-live-amd64-20261116T120000Z.iso
-cat "$image".part.* > "$image"
-sha256sum -c "$image.sha256"
-```
+Use an amd64 Linux host with Git, GNU Make, `flock`, Docker and internet
+access. From the repository root, run `make` or `make iso`. This starts a
+privileged Debian Trixie container with host networking, read-only source,
+and writable mounts for `.build/` and `iso/`. Only build trusted sources.
 
-Only x86-64 UEFI with Secure Boot disabled is supported. Image generation does
-not establish physical GPU compatibility; see [validation](../tests/README.md).
+The Makefile pins `CONFIG_VERSION` to config tag `v1.5.0`. Override it for one build with
+`make iso CONFIG_VERSION=<tag-or-commit>` or use `CONFIG_VERSION=latest` to
+fetch the current `main`. Package versions still depend on the Debian,
+backports and Noctalia repositories at build time.
+
+The builder reuses package downloads, bootstrap files and the config checkout
+in `.build/`. It recreates the desktop root on each build. Use `make clean` for
+a fresh cache. A shared lock prevents simultaneous builds and cleanup.
+
+Each successful build adds `iso/nortica-live-amd64-YYYYMMDDTHHMMSSZ.iso`
+(UTC) and its matching `.iso.sha256` file. Verify them with
+`(cd iso && sha256sum -c ./*.iso.sha256)`. Earlier builds survive cleanup.
+
+Pushing a `v*` tag runs the same build and verifies the checksum. For images
+of at least 1,900 MiB, CI splits the release copy into 1,800 MiB parts and
+compares the reassembled bytes with the original. The release includes
+`REASSEMBLE.txt` for split images. The Actions artifact retains the full ISO.
+
+The build and tests do not establish support for every physical GPU. Secure Boot
+must be disabled, matching the installer requirements.

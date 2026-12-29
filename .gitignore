@@ -1,6 +1,7 @@
 __pycache__/
 *.pyc
 dist/
+/release-assets/
 .image-build-work/
 .build/
 iso/

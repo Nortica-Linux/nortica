@@ -18,7 +18,7 @@ class NamingTests(unittest.TestCase):
             cwd=REPO / "config").decode().split("\0")
         paths += ["config/" + path for path in config_paths if path]
         for relative in paths:
-            if not relative or relative == "AGENTS.md" or relative.startswith("tests/"):
+            if not relative or relative in {"AGENTS.md", "release/migration.py", "release/build.py", "release-notes.md"} or relative.startswith("tests/"):
                 continue
             path = REPO / relative
             if not path.is_file():

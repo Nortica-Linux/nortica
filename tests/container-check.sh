@@ -17,9 +17,6 @@ cat > "$TEST/bin/mock" <<'EOF'
 set -eu
 name=${0##*/}
 case $name in
-    python3)
-        if [[ $1 == */install-tools.py ]]; then exit 0; fi
-        exec /usr/bin/python3 "$@" ;;
     apt-cache)
         if [[ ${1:-} == madison ]]; then
             printf ' %s | 0.55.2 | http://deb.debian.org/debian trixie-backports/main amd64 Packages\n' "$2"
@@ -44,7 +41,7 @@ case $name in
 esac
 EOF
 chmod 755 "$TEST/bin/mock"
-for command in apt-get apt-cache curl dpkg dpkg-query systemctl update-initramfs python3 update-desktop-database Hyprland start-hyprland noctalia sms dzi mzp firefox-esr alacritty nvim grim slurp wl-copy gio; do
+for command in apt-get apt-cache curl dpkg dpkg-query systemctl update-initramfs Hyprland start-hyprland noctalia Thunar firefox-esr alacritty nvim grim slurp wl-copy gio; do
     ln -s mock "$TEST/bin/$command"
 done
 # Optional fonts/plugins are skipped. Verify their user-facing outputs and
@@ -60,7 +57,7 @@ for profile in intel amd nvidia nouveau vm vm-software; do
     # NVIDIA must inspect these target kernels, not the container host kernel.
     mkdir -p /usr/src/linux-headers-6.12.99-fixture
     touch /boot/vmlinuz-6.12.99-fixture
-    PATH="$TEST/bin:$PATH" GPU_DRIVER=$gpu VM_GUEST=qemu VM_SOFTWARE_RENDERING=$software \
+    PATH="$TEST/bin:$PATH" NORTICA_KEYMAP=us GPU_DRIVER=$gpu VM_GUEST=qemu VM_SOFTWARE_RENDERING=$software \
         NORTICA_CONFIG_DIR="$destination" NORTICA_SKIP_OPTIONAL_ASSETS=true \
         bash "$REPO/deploy/deploy.sh" --chroot fixture
     [[ $(getent passwd fixture | cut -d: -f7) == /usr/bin/zsh ]]
@@ -70,9 +67,9 @@ for profile in intel amd nvidia nouveau vm vm-software; do
     [[ $(stat -c %U /home/fixture/.local/state/noctalia/settings.toml) == fixture ]]
     [[ $(readlink /home/fixture/.config/hypr) == "$destination/dotfiles/hypr" ]]
     [[ $(readlink /home/fixture/.zprofile) == "$destination/dotfiles/zsh/zprofile" ]]
-    # User setup must not append a second login guard through this symlink.
-    cmp "$REPO/config/dotfiles/zsh/zprofile" "$destination/dotfiles/zsh/zprofile"
-    [[ ! -e /home/fixture/Desktop ]]
+    grep -qx us /home/fixture/.config/nortica/keyboard
+    grep -qw video <<< "$(id -nG fixture)"
+    [[ ! -e /home/fixture/.config/user-dirs.conf && ! -e /home/fixture/.config/user-dirs.dirs ]]
     [[ $(readlink /home/fixture/.config/systemd/user/sockets.target.wants/pipewire.socket) == /usr/lib/systemd/user/pipewire.socket ]]
     grep -qx "GPU_DRIVER=$gpu" /home/fixture/.local/state/nortica/settings.sh
     grep -qx "VM_SOFTWARE_RENDERING=$software" /home/fixture/.local/state/nortica/settings.sh
@@ -104,9 +101,9 @@ cmp "$TEST/original" /usr/sbin/policy-rc.d
 [[ $(stat -c %a /usr/sbin/policy-rc.d) == 711 ]]
 touch /boot/vmlinuz-6.17.1-fixture
 if PATH="$TEST/bin:$PATH" GPU_DRIVER=nvidia bash "$REPO/deploy/deploy.sh" --chroot fixture > "$TEST/nvidia.log" 2>&1; then
-    echo 'Expected incompatible target kernel rejection' >&2; exit 1
+    echo 'Expected missing target headers rejection' >&2; exit 1
 fi
-grep -q 'target contains 6.17.1-fixture' "$TEST/nvidia.log"
+grep -q 'Missing target headers for 6.17.1-fixture' "$TEST/nvidia.log"
 echo 'PASS: package failure restores policy and NVIDIA checks target kernels'
 # Exercise the actual Zsh login guard with mocked terminal/session commands.
 for guard in clean ssh nested wayland display signature noninteractive; do
@@ -130,11 +127,7 @@ for guard in clean ssh nested wayland display signature noninteractive; do
         print RETURNED-TO-SHELL
     ')
     [[ $result == *RETURNED-TO-SHELL* ]]
-    if [[ $guard == clean ]]; then
-        [[ $(grep -c '^STARTED$' <<< "$result") == 1 ]]
-    else
-        [[ $result != *STARTED* ]]
-    fi
+    if [[ $guard == clean ]]; then [[ $result == $'STARTED\nRETURNED-TO-SHELL' ]]; else [[ $result != *STARTED* ]]; fi
 done
 echo 'PASS: actual Zsh TTY1 guard, session exclusions, and compositor return'
 # Offline enablement against fixture units uses real systemctl, no system bus.

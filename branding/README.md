@@ -7,10 +7,10 @@ kept together here.
 ## Integration
 
 - Repository README: light/dark horizontal SVG wordmarks.
-- Live installer launcher: `app-icon-dark-512.png`.
+- Live installer launcher: `nortica-install.png`.
 - GRUB/Syslinux backgrounds: `logo-horizontal-dark.png` over the wallpaper,
   with the brand's olive selection colors.
-- Help/ticket launchers: copies of `app-icon-dark-512.png` in the config repo.
+- Help/ticket launchers: distinct SVG and PNG icons in the config repo.
 - Default wallpaper: `config/wallpapers/nortica.png`, imported separately from
   `nortica_wallpaper1.png`.
 

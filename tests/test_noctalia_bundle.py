@@ -38,7 +38,7 @@ class NoctaliaBundleTests(unittest.TestCase):
         self.assertTrue(HELP_LAUNCHER.is_file())
         launcher = HELP_LAUNCHER.read_text()
         self.assertIn("Name=Nortica Help", launcher)
-        self.assertIn("firefox-esr --new-window https://github.com/Nortica-Linux/nortica/blob/main/step-by-step.md", launcher)
+        self.assertIn("firefox-esr --new-window https://docs.nortica.org/wiki/", launcher)
         self.assertIn("Icon=nortica-help", launcher)
         self.assertTrue(HELP_ICON.is_file())
         self.assertGreater(HELP_ICON.stat().st_size, 0)
@@ -46,7 +46,8 @@ class NoctaliaBundleTests(unittest.TestCase):
         self.assertGreater(TICKET_ICON.stat().st_size, 0)
         ticket = TICKET_LAUNCHER.read_text()
         self.assertIn("Name=Nortica Ticket", ticket)
-        self.assertIn("https://github.com/Nortica-Linux/nortica/issues/new", ticket)
+        self.assertIn("https://github.com/Nortica-Linux/nortica/issues/new",
+                      ticket)
         self.assertIn("Icon=nortica-ticket", ticket)
 
     def test_live_and_target_paths_install_assets_for_the_selected_user(self):
@@ -89,7 +90,7 @@ class NoctaliaBundleTests(unittest.TestCase):
                       (CONFIG / "scripts/dotfiles/deploy.sh").read_text())
         self.assertTrue((CONFIG / "scripts/help-shortcuts/deploy.sh").is_file())
 
-    def test_help_shortcuts_are_app_menu_only_and_remove_empty_desktop(self):
+    def test_help_shortcuts_leave_xdg_folders_and_preferences_alone(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
             desktop = home / "Desktop"
@@ -102,15 +103,27 @@ class NoctaliaBundleTests(unittest.TestCase):
             subprocess.run(["bash", str(CONFIG / "scripts/help-shortcuts/deploy.sh")],
                            env=env, check=True, capture_output=True, text=True)
 
-            self.assertFalse(desktop.exists())
+            self.assertTrue(desktop.is_dir())
+            self.assertEqual(list(desktop.iterdir()), [])
+            config = home / ".config"
+            prefs = config / "user-dirs.conf"
+            dirs = config / "user-dirs.dirs"
+            self.assertFalse(prefs.exists())
+            self.assertFalse(dirs.exists())
+            config.mkdir(exist_ok=True)
+            custom = 'XDG_DESKTOP_DIR="$HOME/Desk"\nXDG_DOWNLOAD_DIR="$HOME/Incoming"\n'
+            prefs.write_text("enabled=True\n")
+            dirs.write_text(custom)
+            subprocess.run(["bash", str(CONFIG / "scripts/help-shortcuts/deploy.sh")],
+                           env=env, check=True, capture_output=True, text=True)
+            self.assertEqual(prefs.read_text(), "enabled=True\n")
+            self.assertEqual(dirs.read_text(), custom)
+            self.assertFalse((home / "Downloads").exists())
             applications = home / ".local/share/applications"
             self.assertEqual({path.name for path in applications.glob("*.desktop")},
                              {"nortica-help.desktop", "nortica-ticket.desktop"})
             self.assertTrue((applications / "nortica-help.desktop").is_file())
             self.assertTrue((applications / "nortica-ticket.desktop").is_file())
-            self.assertIn('XDG_DESKTOP_DIR="$HOME/"',
-                          (home / ".config/user-dirs.dirs").read_text())
-            self.assertFalse(desktop.exists())
 
     def test_battery_widget_placement_and_idempotence(self):
         for original in (SETTINGS.read_text(), '''[bar.Topbar]

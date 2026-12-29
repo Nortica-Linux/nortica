@@ -1,5 +1,6 @@
 # Config release tag/commit, or latest to follow config's main branch.
-CONFIG_VERSION = v1.2.0
+CONFIG_VERSION = v1.5.0
+export CONFIG_VERSION
 DOCKER ?= docker
 
 .DEFAULT_GOAL := iso
@@ -26,7 +27,7 @@ LOCK := $(shell git rev-parse --git-path nortica-build.lock)
 iso:
 	@exec 9>"$(LOCK)"
 	flock -n 9 || { printf 'Another build or clean is running.\n' >&2; exit 1; }
-	printf '$(BLUE)[Build]$(RESET) Nortica ISO · config %s\n' "$(CONFIG_VERSION)"
+	printf '$(BLUE)[Build]$(RESET) Nortica ISO · config %s\n' "$$CONFIG_VERSION"
 	[[ ! -L .build && ! -L iso ]] || { printf 'Refusing symlinked build/output directories.\n' >&2; exit 1; }
 	mkdir -p .build iso
 	$(DOCKER) run --rm --init --privileged --network host \
@@ -35,7 +36,7 @@ iso:
 	  --volume "$(CURDIR)/iso:/workspace/iso" \
 	  --workdir /workspace \
 	  --env NORTICA_BUILD_DIR=/build \
-	  --env NORTICA_CONFIG_VERSION="$(CONFIG_VERSION)" \
+	  --env NORTICA_CONFIG_VERSION="$$CONFIG_VERSION" \
 	  --env NORTICA_OUTPUT_UID="$$(id -u)" --env NORTICA_OUTPUT_GID="$$(id -g)" \
 	  debian:trixie-slim bash image/build.sh
 	printf '$(GREEN)[Done]$(RESET) Timestamped ISO and checksum in iso/\n'

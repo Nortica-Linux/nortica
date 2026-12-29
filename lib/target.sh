@@ -170,6 +170,7 @@ deploy_desktop() {
     # VM_GUEST is resolved by the live setup, never by chroot's systemd view.
     chroot_run env GPU_DRIVER="$GPU_DRIVER" VM_GUEST="$VM_GUEST" \
         VM_SOFTWARE_RENDERING="$VM_SOFTWARE_RENDERING" \
+        NORTICA_KEYMAP="$DEBIAN_KEYMAP" \
         NORTICA_CONFIG_DIR="$home/.local/nortica-config" \
         NORTICA_APT_CACHE="$( [[ ${IMAGE_CACHE_MOUNTED:-false} == true ]] && printf /mnt/nortica-cache )" \
         bash /opt/nortica-deploy/deploy.sh --chroot "$DEBIAN_SUDOUSER"
@@ -205,6 +206,7 @@ run_installation() {
     run_stage 'Install snapshot service' install_zfs_autosnap
     run_stage 'Install mirrored EFI service' install_efisync
     run_stage 'Rebuild final initramfs' rebuild_initramfs
+    run_stage 'Install Nortica commands and clock settings' bash "$REPO_DIR/lib/install-cli" "$TARGET" "${NORTICA_WINDOWS_TIME:-false}"
     run_stage 'Install ZFSBootMenu' setup_zfsbootmenu
     run_stage 'Synchronize mirrored ESPs' sync_esps
 }

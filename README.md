@@ -23,20 +23,6 @@ Set `CONFIG_VERSION` in `Makefile` to a config release tag, commit or `latest`
 See [build details](image/README.md). Brand assets and their integration points
 are documented in [`branding/`](branding/README.md).
 
-### Desktop tools
-
-The amd64 desktop includes [sms](https://github.com/foelkdavid/sms) (files,
-Super+E), [dzi](https://github.com/foelkdavid/dzi) (images), and
-[mzp](https://github.com/foelkdavid/mzp) (PDFs), instead of Thunar.
-Release versions and SHA-256 hashes are pinned in
-`deploy/scripts/install-tools.py`. The image caches the archives for both live
-and target deployment; standalone deployment downloads them. Binaries, launchers,
-icons, PDFium and license notices install under `/usr/local`.
-
-The desktop configuration is pinned to config `v1.2.0`. The builder rejects
-older configurations that still launch Thunar. Existing installations are not
-purged of previously installed Thunar packages automatically.
-
 ## Use it
 
 1. Verify the image: `cd iso && sha256sum -c *.iso.sha256`.
@@ -52,3 +38,6 @@ not supported. Logs: `/var/log/nortica-install/`.
 
 For standard Debian 13 live media, clone this repository with submodules and
 run `sudo ./install.sh`. See the [installation guide](step-by-step.md).
+
+Run `nortica --update` for distribution fixes, or `nortica --check` to preview them.
+See the [release and migration guide](release-notes.md) and [wiki](https://docs.nortica.org/wiki/).

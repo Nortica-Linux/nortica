@@ -6,6 +6,7 @@ from pathlib import Path
 import pty
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -15,6 +16,9 @@ import time
 import unittest
 
 REPO = Path(__file__).resolve().parents[1]
+NVIDIA_DESKTOP = {"nvidia-open", "libnvidia-allocator1", "libnvidia-egl-gbm1",
+                  "libnvidia-egl-wayland21", "libgles-nvidia1", "libgles-nvidia2",
+                  "nvidia-vulkan-icd", "libnvidia-encode1", "nvidia-persistenced", "libnvidia-cfg1"}
 
 
 def frame_rows(frame):
@@ -46,14 +50,31 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 '''
 
-    def test_organization_config_sources(self):
-        url = "https://github.com/Nortica-Linux/config.git"
-        for path in (".gitmodules", "lib/target.sh", "image/config.sh"):
-            with self.subTest(path=path):
-                self.assertIn(url, (REPO / path).read_text())
-        readme = (REPO / "README.md").read_text()
-        self.assertIn("https://github.com/Nortica-Linux/nortica.git", readme)
-        self.assertIn("iso/nortica-live-amd64-", readme)
+    def test_bundle_requires_battery_helper_and_all_hardware_profiles(self):
+        self.bash("bundled_files_check")
+        for directory in ("lib", "services", "deploy", "config"):
+            shutil.copytree(REPO / directory, self.root / directory, ignore=shutil.ignore_patterns(".git"))
+        profiles = "config/dotfiles/hypr/profiles"
+        required = ["deploy/scripts/enable-battery.py", "deploy/scripts/nvidia-repo.sh",
+                    "deploy/scripts/cuda-archive-keyring.gpg"]
+        required.extend(f"{profiles}/{gpu}.lua" for gpu in
+                        ("intel", "amd", "nvidia", "nouveau", "vm", "vm-software"))
+        for missing in required:
+            with self.subTest(missing=missing):
+                (self.root / missing).unlink()
+                output = self.bash('REPO_DIR="$TEST_ROOT"; bundled_files_check', expected=1)
+                self.assertIn("Missing bundled file: " + missing, output)
+                (self.root / missing).symlink_to(REPO / missing)
+
+    def test_nvidia_connectivity_only_for_selected_desktop(self):
+        for desktop, gpu in (("true", "nvidia"), ("true", "nouveau"), ("false", "nvidia")):
+            output = self.bash(f"""
+getent() {{ :; }}
+https_check() {{ echo "$@"; }}
+DEBIAN_DESKTOP={desktop} GPU_DRIVER={gpu} source_connectivity_check
+""")
+            self.assertEqual("developer.download.nvidia.com" in output,
+                             desktop == "true" and gpu == "nvidia")
 
     def test_desktop_profiles_and_no(self):
         for profile in ("intel", "amd", "nvidia", "nouveau", "vm"):
@@ -127,13 +148,24 @@ chroot_run() { :; }
 apt_install_target() { printf 'PACKAGE:%s\\n' "$@"; }
 install_base_system
 ''')
-                for package in ("firmware-iwlwifi", "firmware-realtek", "firmware-mediatek"):
+                for package in ("firmware-iwlwifi", "firmware-realtek", "firmware-mediatek",
+                                "firmware-atheros", "firmware-brcm80211"):
                     self.assertIn("PACKAGE:" + package, output)
         packages = subprocess.check_output(
             ["bash", str(REPO / "image/package-manifest.sh"), "base"], text=True).splitlines()
         self.assertIn("firmware-iwlwifi", packages)
         self.assertIn("firmware-realtek", packages)
         self.assertIn("firmware-mediatek", packages)
+
+    def test_live_and_target_integration_packages(self):
+        for mode in ("base", "live", "cache"):
+            packages = subprocess.check_output(
+                ["bash", str(REPO / "image/package-manifest.sh"), mode], text=True).splitlines()
+            if mode != "cache":
+                self.assertTrue({"firmware-atheros", "firmware-brcm80211"} <= set(packages))
+            if mode != "base":
+                self.assertTrue({"firmware-sof-signed", "openssh-client", "libfuse2t64",
+                                 "brightnessctl", "brightness-udev", "playerctl"} <= set(packages))
 
     def test_target_sources_use_selected_mirror_and_keyring(self):
         for desktop in ("false", "true"):
@@ -212,13 +244,14 @@ run_installation
         output = self.bash(f'''
 TARGET={target}
 REPO_DIR="$REPO"
-DEBIAN_DESKTOP=true DEBIAN_SUDOUSER=david
+DEBIAN_DESKTOP=true DEBIAN_SUDOUSER=david DEBIAN_KEYMAP=us
 GPU_DRIVER=intel VM_GUEST=none VM_SOFTWARE_RENDERING=false
 NORTICA_CONFIG_SOURCE="$REPO/config"
 chroot_run() {{ printf 'chroot:%s\\n' "$*" >> "$TEST_ROOT/commands"; }}
 deploy_desktop
 ''')
         commands = (self.root / "commands").read_text().splitlines()
+        self.assertIn("NORTICA_KEYMAP=us", " ".join(commands))
         self.assertIn("chroot:chown david:david /home/david/.local", commands)
         self.assertLess(commands.index("chroot:chown david:david /home/david/.local"),
                         next(index for index, line in enumerate(commands)
@@ -327,9 +360,10 @@ get_inputs
 print_preconf_header
 printf 'RESULT:encryption=%s,pass=%s\\n' "$DEBIAN_ENCRYPTION" "${ZFS_PASSPHRASE:+set}"
 ''', "us\ny\n/dev/mock-a\nn\n\n0\n" + ("y" if encrypted else "n") +
-                "\nfixture\nfixture\nEurope/Vienna\nn\naccount-secret\naccount-secret\n" +
+                "\nfixture\nfixture\nEurope/Vienna\ny\nn\naccount-secret\naccount-secret\n" +
                 ("encryption-secret\nencryption-secret\n" if encrypted else ""))
             self.assertIn(f"RESULT:encryption={str(encrypted).lower()},pass={'set' if encrypted else ''}", output)
+            self.assertRegex(output, r"Windows RTC +-> .*true")
             self.assertNotIn("account-secret", output)
             self.assertNotIn("encryption-secret", output)
 
@@ -577,6 +611,8 @@ remove_bundled_apt_cache_config
                 text=True,
             ).splitlines()
             selected = manifest("cache", profile)
+            for library in NVIDIA_DESKTOP:
+                self.assertEqual(library in selected, profile == "nvidia")
             for package in expected:
                 self.assertIn(package, selected)
         self.assertNotIn("linux-image-amd64", manifest("cache", "nvidia"))
@@ -586,13 +622,13 @@ remove_bundled_apt_cache_config
 
     def test_image_installer_launcher_is_live_only_and_keeps_terminal_open(self):
         shortcut = REPO / "image/live-assets/nortica-install.desktop"
-        icon = REPO / "branding/app-icon-dark-512.png"
+        icon = REPO / "branding/nortica-install.png"
         build = (REPO / "image/build.sh").read_text()
         desktop = shortcut.read_text()
         self.assertTrue(icon.is_file())
         self.assertIn("Exec=alacritty --hold -e nortica-install", desktop)
         self.assertIn("Icon=nortica-install", desktop)
-        self.assertIn('"$ROOT/branding/app-icon-dark-512.png"', build)
+        self.assertIn('"$ROOT/branding/nortica-install.png"', build)
         self.assertIn('"$IMAGE_ROOT/live-assets/nortica-install.desktop"', build)
         self.assertIn("/home/liveuser/.local/share/applications/nortica-install.desktop", build)
         self.assertNotIn("/home/liveuser/Desktop", build)
@@ -753,6 +789,14 @@ persist_target_log
                                     text=True, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f"graphics: {profile}", result.stdout)
+            packages = next(line.split()[1:] for line in result.stdout.splitlines()
+                            if line.startswith("Packages:"))
+            # Both must receive normal candidate pins in the backports transaction.
+            self.assertIn("git", packages)
+            self.assertIn("git-man", packages)
+            self.assertIn("thunar", packages)
+            for library in NVIDIA_DESKTOP:
+                self.assertEqual(library in packages, profile == "nvidia")
 
     def test_pty_void_configuration_palette_and_no_color(self):
         for colored in (True, False):

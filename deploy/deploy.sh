@@ -55,7 +55,7 @@ else
         *) ARCH=unknown ;;
     esac
 fi
-[[ $ARCH == amd64 ]] || die "The bundled dzi, sms and mzp releases require amd64."
+case "$ARCH" in amd64|arm64) ;; *) die "Noctalia's APT repository requires amd64 or arm64." ;; esac
 case "$VM_SOFTWARE_RENDERING" in true|false) ;; *) die "VM_SOFTWARE_RENDERING must be true or false." ;; esac
 case "$VM_GUEST" in auto|qemu|vmware|none) ;; *) die "VM_GUEST must be auto, qemu, vmware or none." ;; esac
 
@@ -94,6 +94,9 @@ esac
 if "$DRY_RUN"; then
     printf 'Target: Debian 13 Trixie (%s), graphics: %s\n' "$ARCH" "$GPU_DRIVER"
     printf 'Packages: %s\nBackports: %s\nNoctalia: %s\n' "${PACKAGES[*]} ${GPU_PACKAGES[*]}" "${BACKPORTS_PACKAGES[*]}" "${NOCTALIA_PACKAGES[*]}"
+    if [[ $GPU_DRIVER == nvidia ]]; then
+        printf 'Driver source: NVIDIA Debian 13 repository (Turing or newer)\n'
+    fi
     printf 'VM guest: %s; software rendering: %s\n' "$VM_GUEST" "$VM_SOFTWARE_RENDERING"
     printf 'Mode: chroot=%s; user=%s; HOME=%s; config=%s\n' "$CHROOT_MODE" "$LOGIN_USER" "$TARGET_HOME" "$CONFIG_DIR"
     exit 0
@@ -112,22 +115,20 @@ else
 fi
 validate_nvidia_kernels() {
     [[ $GPU_DRIVER == nvidia ]] || return 0
+    [[ $CHROOT_MODE == true ]] || return 0
     local kernel version found=false
-    if [[ $CHROOT_MODE == true ]]; then
-        for kernel in /boot/vmlinuz-*; do
-            [[ -f $kernel ]] || continue
-            found=true
-            version=${kernel##*/vmlinuz-}
-            dpkg --compare-versions "${version%%-*}" lt 6.16 || die "NVIDIA requires stock Trixie kernels (<6.16); target contains $version."
-            [[ -d /usr/src/linux-headers-$version ]] || die "Missing target headers for $version."
-        done
-        "$found" || die 'No installed target kernel for NVIDIA.'
-    else
-        version=$(uname -r)
-        dpkg --compare-versions "${version%%-*}" lt 6.16 || die 'Boot a stock Trixie kernel (<6.16) before NVIDIA deployment.'
-    fi
+    for kernel in /boot/vmlinuz-*; do
+        [[ -f $kernel ]] || continue
+        found=true
+        version=${kernel##*/vmlinuz-}
+        [[ -d /usr/src/linux-headers-$version ]] || die "Missing target headers for $version."
+    done
+    "$found" || die 'No installed target kernel for NVIDIA.'
 }
 validate_nvidia_kernels
+if [[ $GPU_DRIVER == nvidia && $CHROOT_MODE != true && ! -d /usr/src/linux-headers-$(uname -r) ]]; then
+    GPU_PACKAGES+=("linux-headers-$(uname -r)")
+fi
 WORK_DIR=$(mktemp -d)
 # The installer owns the outer policy during --chroot; standalone deployment
 # also suppresses package-triggered starts for the duration of this transaction.
@@ -168,6 +169,10 @@ as_root apt-get install -y --no-install-recommends ca-certificates curl python3
 # Keep Debian archives together with explicit signing keys; migrate older runs.
 as_root python3 "$REPO_DIR/scripts/debian-sources.py" /etc/apt --write
 
+if [[ $GPU_DRIVER == nvidia ]]; then
+    as_root bash "$REPO_DIR/scripts/nvidia-repo.sh"
+fi
+
 printf 'Preparing the Noctalia repository...\n'
 if [[ -n ${NORTICA_APT_CACHE:-} && -s /etc/apt/sources.list.d/nortica-image-cache.list ]]; then
     printf 'Using the package repository bundled with the live image.\n'
@@ -182,13 +187,16 @@ else
 fi
 as_root apt-get update
 
+# xdg-desktop-menu checks this directory even for standalone .desktop files.
+as_root install -d -m 755 /usr/share/desktop-directories
+
 # Keep applications on their normal candidates (including security updates).
 # Graphics, PipeWire and WirePlumber use exact-version dependencies within their
 # stacks, so let APT select matching versions with the backports libraries.
 INSTALL_PACKAGES=()
 for package in "${PACKAGES[@]}" "${GPU_PACKAGES[@]}" "${NOCTALIA_PACKAGES[@]}"; do
     case "$package" in
-        libgl1-mesa-dri|libegl-mesa0|mesa-*|nvidia-*|libnvidia-*|pipewire-*|wireplumber|libspa-0.2-bluetooth|curl|libcurl4t64)
+        libgl1-mesa-dri|libegl-mesa0|mesa-*|nvidia-*|libnvidia-*|libgles-nvidia*|pipewire-*|wireplumber|libspa-0.2-bluetooth|curl|libcurl4t64)
             INSTALL_PACKAGES+=("$package")
             continue ;;
     esac
@@ -213,11 +221,7 @@ validate_nvidia_kernels
 
 HYPRLAND_VERSION=$(dpkg-query -W -f='${Version}' hyprland)
 dpkg --compare-versions "$HYPRLAND_VERSION" ge 0.55 || die "The Lua configuration requires Hyprland 0.55 or newer; installed: $HYPRLAND_VERSION"
-printf 'Installing dzi, sms and mzp...\n'
-TOOLS_CACHE=${NORTICA_APT_CACHE:-${REPO_DIR%/deploy}/cache}/tools
-as_root python3 "$REPO_DIR/scripts/install-tools.py" --cache "$TOOLS_CACHE"
-as_root update-desktop-database /usr/local/share/applications
-for executable in Hyprland start-hyprland noctalia sms dzi mzp firefox-esr alacritty zsh nvim grim slurp wl-copy gio; do
+for executable in Hyprland start-hyprland noctalia Thunar firefox-esr alacritty zsh nvim grim slurp wl-copy gio; do
     command -v "$executable" >/dev/null || die "The required program $executable is missing after package installation."
 done
 
@@ -231,12 +235,15 @@ elif [[ -e /etc/modprobe.d/nortica-nvidia.conf ]]; then
 fi
 if [[ $CHROOT_MODE != true ]]; then as_root update-initramfs -u -k all; fi
 [[ $USERSHELL == /* && -x $USERSHELL ]] || die "Invalid shell: $USERSHELL"
+# Debian brightness-udev grants backlight control to the video group.
+as_root usermod -aG video "$LOGIN_USER"
 as_root chsh -s "$USERSHELL" "$LOGIN_USER"
 # Every user-created file, download, font cache and symlink belongs to the user.
 user_environment=(env -i HOME="$TARGET_HOME" USER="$LOGIN_USER" LOGNAME="$LOGIN_USER"
     PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 SHELL="$USERSHELL"
     XDG_CONFIG_HOME="$CONFIG_DIR" XDG_DATA_HOME="$DATA_DIR"
     XDG_STATE_HOME="${STATE_DIR%/nortica}" XDG_CACHE_HOME="$CACHE_DIR"
+    NORTICA_KEYMAP="${NORTICA_KEYMAP:-}"
     GPU_DRIVER="$GPU_DRIVER" VM_GUEST="$VM_GUEST" VM_SOFTWARE_RENDERING="$VM_SOFTWARE_RENDERING" USERSHELL="$USERSHELL"
     NORTICA_CONFIG_DIR="${NORTICA_CONFIG_DIR:-$TARGET_HOME/.local/nortica-config}"
     NORTICA_SKIP_OPTIONAL_ASSETS="${NORTICA_SKIP_OPTIONAL_ASSETS:-false}")

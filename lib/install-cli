@@ -1,0 +1,25 @@
+#!/bin/bash
+# Install in the target without accessing the live system bus or RTC.
+set -Eeuo pipefail
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+target=$1
+deb=$here/cache/gh.deb
+if [[ ! -s $deb ]]; then
+    deb=$(mktemp)
+    trap 'rm -f -- "$deb"' EXIT
+    curl -fsSL --retry 3 https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_linux_amd64.deb -o "$deb"
+fi
+echo "76a64c047e63e296c7dc193ec56918dd852b6da8f1dbeeab5e60eb1faed01b7f  $deb" | sha256sum -c -
+if [[ $target == --cache ]]; then
+    install -Dm644 "$deb" "$2/gh.deb"
+    exit
+fi
+install -d "$target/usr/lib/nortica" "$target/var/lib/nortica"
+dpkg-deb --fsys-tarfile "$deb" | tar -xO ./usr/bin/gh > "$target/usr/lib/nortica/gh"
+chmod 755 "$target/usr/lib/nortica/gh"
+install -Dm755 "$here/nortica" "$target/usr/bin/nortica"
+install -Dm644 "$here/version" "$target/etc/nortica-release"
+if [[ $2 == true ]]; then
+    printf '0.0 0 0.0\n0\nLOCAL\n' > "$target/etc/adjtime"
+fi
+systemctl --root="$target" --no-reload enable systemd-timesyncd.service

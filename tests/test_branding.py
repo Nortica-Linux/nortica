@@ -26,13 +26,16 @@ class BrandingTests(unittest.TestCase):
         self.assertIn("branding/logo-horizontal-light.svg", readme)
 
     def test_launchers_and_wallpaper_use_the_supplied_assets(self):
-        icon = (BRAND / "app-icon-dark-512.png").read_bytes()
-        for name in ("nortica-help", "nortica-ticket"):
-            path = REPO / f"config/scripts/help-shortcuts/pngs/{name}.png"
-            self.assertEqual(path.read_bytes(), icon)
-        build = (REPO / "image/build.sh").read_text()
-        self.assertIn('"$ROOT/branding/app-icon-dark-512.png"', build)
-        self.assertNotIn('live-assets/nortica-install.png', build)
+        icons = [BRAND / "nortica-install.png"] + [
+            REPO / f"config/scripts/help-shortcuts/pngs/nortica-{name}.png"
+            for name in ("help", "ticket")]
+        self.assertEqual(len({path.read_bytes() for path in icons}), 3)
+        for path in icons:
+            ET.parse(path.with_suffix(".svg"))
+            with Image.open(path) as image:
+                self.assertEqual(image.size, (512, 512))
+                image.verify()
+        self.assertIn('"$ROOT/branding/nortica-install.png"', (REPO / "image/build.sh").read_text())
         with Image.open(REPO / "config/wallpapers/nortica.png") as wallpaper:
             self.assertEqual(wallpaper.size, (1672, 941))
             wallpaper.verify()

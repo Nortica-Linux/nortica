@@ -17,17 +17,18 @@ VM_SOFTWARE_RENDERING=${VM_SOFTWARE_RENDERING:-false}
 # backports to match Hyprland's libraries. Recommends are disabled by the
 # installer, so desktop integrations that we use are explicitly included here.
 PACKAGES=(
-    ca-certificates curl git unzip zip python3
+    # Pin git-man alongside git so -t trixie-backports cannot mix Git releases.
+    ca-certificates curl git git-man openssh-client unzip zip python3
     dbus dbus-user-session libpam-systemd polkitd
     zsh neovim alacritty firefox-esr
-    libarchive13t64 libwayland-client0 libwayland-cursor0 libwayland-egl1 libegl1
-    desktop-file-utils
-    gvfs gvfs-backends udisks2
+    thunar thunar-volman thunar-archive-plugin tumbler xarchiver
+    gvfs gvfs-backends udisks2 libfuse2t64
     xdg-utils xdg-user-dirs xdg-desktop-portal xdg-desktop-portal-gtk libglib2.0-bin
     xwayland xkb-data wl-clipboard grim slurp
+    firmware-sof-signed playerctl
     pipewire-audio pipewire-alsa pipewire-pulse wireplumber libspa-0.2-bluetooth
     network-manager wpasupplicant wireless-regdb bluez
-    upower power-profiles-daemon brightnessctl
+    upower power-profiles-daemon brightnessctl brightness-udev
     fontconfig fonts-noto-core fonts-noto-color-emoji adwaita-icon-theme
     qt5-gtk-platformtheme qt6-gtk-platformtheme qt6-wayland
     libgl1-mesa-dri libegl-mesa0
@@ -48,10 +49,13 @@ INTEL_PACKAGES=(
     mesa-vulkan-drivers mesa-va-drivers
 )
 AMD_PACKAGES=(firmware-amd-graphics mesa-vulkan-drivers mesa-va-drivers)
-# Debian's proprietary driver; the installer also adds matching stock kernel
-# and header metapackages for DKMS. See README for GPU/kernel limitations.
+# NVIDIA's Debian 13 repository. nvidia-open includes the display driver,
+# open DKMS modules, settings and driver runtime (including nvidia-smi).
 NVIDIA_PACKAGES=(
-    nvidia-driver nvidia-kernel-dkms libnvidia-egl-wayland1 nvidia-vaapi-driver
+    nvidia-open nvidia-vaapi-driver
+    libnvidia-allocator1 libnvidia-egl-gbm1 libnvidia-egl-wayland21
+    libgles-nvidia1 libgles-nvidia2 nvidia-vulkan-icd
+    libnvidia-cfg1 libnvidia-encode1 nvidia-persistenced
 )
 NOUVEAU_PACKAGES=(firmware-misc-nonfree mesa-vulkan-drivers mesa-va-drivers)
 VM_PACKAGES=(mesa-vulkan-drivers)
