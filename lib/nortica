@@ -177,7 +177,8 @@ def update(check):
 
 def windows_time():
     run("timedatectl", "set-ntp", "true")
-    for _ in range(30):
+    print("Waiting for network time synchronization (up to 90 seconds)...", flush=True)
+    for _ in range(90):
         if run("timedatectl", "show", "-p", "NTPSynchronized", "--value", capture=True) == "yes":
             break
         time.sleep(1)
@@ -217,4 +218,3 @@ if __name__ == "__main__":
         main()
     except (OSError, RuntimeError, subprocess.CalledProcessError, KeyError, ValueError, EOFError) as error:
         sys.exit(f"Nortica stopped: {error}. If interrupted during installation, check /var/lib/nortica/pending before rebooting.")
-

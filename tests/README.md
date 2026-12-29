@@ -1,6 +1,6 @@
 # Validation
 
-Historical checks: [2026-11-26](validation-20261126.md).
+[Nortica 1.5.0 validation](validation-1.5.0.md). Historical checks: [2026-11-26](validation-20261126.md).
 
 ## Host-safe tests
 
