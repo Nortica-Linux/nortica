@@ -10,7 +10,7 @@ profile for its generic Mesa desktop; the ISO's local APT repository includes
 all five installer GPU profiles, including both VM guest integrations.
 The builder uses NVIDIA’s signed Debian 13 repository to cache the driver.
 Only targets selecting `nvidia` enable that repository for updates.
-The live user's Noctalia session uses the bundled plugin-free Gruvbox settings
+The live user's Noctalia session uses the bundled Gruvbox settings
 and Nortica wallpaper at `/opt/media/wall/nortica.png`.
 NetworkManager starts with wired DHCP, and `wpa_supplicant` provides Wi-Fi
 configuration through Noctalia's network panel. The image restores

@@ -20,12 +20,22 @@ TICKET_ICON = CONFIG / "scripts/help-shortcuts/pngs/nortica-ticket.png"
 
 
 class NoctaliaBundleTests(unittest.TestCase):
-    def test_settings_are_plugin_free_and_use_the_bundled_wallpaper(self):
+    def test_settings_include_plugin_sources_and_bundled_wallpaper(self):
         text = SETTINGS.read_text()
         settings = tomllib.loads(text)
         wallpaper = settings["wallpaper"]
 
-        self.assertNotIn("plugin", text.lower())
+        plugins = settings["plugins"]
+        self.assertFalse(plugins.get("enabled"))
+        self.assertEqual(plugins["source"], [
+            {"name": name, "kind": "git", "enabled": True,
+             "location": f"https://github.com/{repo}"}
+            for name, repo in [
+                ("official", "noctalia-dev/official-plugins"),
+                ("community", "noctalia-dev/community-plugins"),
+                ("nortica", "Nortica-Linux/noctalia-plugins"),
+            ]
+        ])
         self.assertNotIn("secondary-screen", text)
         self.assertEqual(settings["theme"]["builtin"], "Gruvbox")
         self.assertEqual(wallpaper["directory"], "/opt/media/wall")
