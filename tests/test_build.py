@@ -333,6 +333,7 @@ class BuildOutputTests(unittest.TestCase):
                 shutil.copytree(REPO / "release", root / "release")
                 for part in ("lib", "config"):
                     (root / part).symlink_to(REPO / part)
+                shutil.copyfile(REPO / "release-notes.md", root / "release-notes.md")
                 shutil.copyfile(REPO / "upgrade-nvidia.py", root / "upgrade-nvidia.py")
                 name = "nortica-live-amd64-20261116T120000Z.iso"
                 data = b"release fixture ISO"
@@ -351,10 +352,12 @@ class BuildOutputTests(unittest.TestCase):
                                capture_output=True, text=True)
                 assets = root / "release-assets"
                 self.assertEqual((assets / (name + ".sha256")).read_text(), checksum)
-                self.assertEqual((assets / "upgrade-nvidia.py").read_bytes(),
-                                 (REPO / "upgrade-nvidia.py").read_bytes())
-                subprocess.run(["sha256sum", "-c", "upgrade-nvidia.py.sha256"], cwd=assets,
-                               check=True, capture_output=True)
+                expected = {name + ".sha256", "debianzfs-to-nortica.py"}
+                expected.update({name + ".part.000", "REASSEMBLE.txt"} if split else {name})
+                self.assertEqual({p.name for p in assets.iterdir()}, expected)
+                self.assertTrue((root / "update-feed/updates.json").exists())
+                notes = (root / "published.md").read_text()
+                self.assertEqual(f"cat {name}.part.* > {name}" in notes, split)
                 if split:
                     self.assertFalse((assets / name).exists())
                     self.assertEqual(b"".join(p.read_bytes() for p in sorted(assets.glob("*.part.*"))), data)
@@ -363,6 +366,30 @@ class BuildOutputTests(unittest.TestCase):
                     self.assertIn(f"sha256sum -c {name}.sha256", instructions)
                 else:
                     self.assertEqual((assets / name).read_bytes(), data)
+
+
+    def test_public_downloads_exclude_update_files_and_driver_helper(self):
+        for version in ("1.5.0", "1.6.0"):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "lib").mkdir()
+                (root / "lib/version").write_text(version)
+                assets = root / "release-assets"
+                assets.mkdir()
+                iso = "nortica-live-amd64-test.iso"
+                public = [iso + ".sha256", iso + ".part.000", iso + ".part.001", "REASSEMBLE.txt"]
+                migration = "debianzfs-to-nortica.py"
+                for name in public + [migration, "updates.json", "upgrade-nvidia.py", "attestations.jsonl"]:
+                    (assets / name).write_text("fixture")
+                if version == "1.5.0":
+                    public.append(migration)
+                gh = root / "gh"
+                gh.write_text('#!/bin/sh\necho "$@"\n')
+                gh.chmod(0o755)
+                env = dict(os.environ, GITHUB_REF_NAME="v" + version, PATH=f"{root}:{os.environ['PATH']}")
+                call = subprocess.check_output(["bash", str(REPO / "release/publish.sh")],
+                                               cwd=root, env=env, text=True).split()
+                self.assertEqual(call[3:call.index("--verify-tag")], public)
 
 
 if __name__ == "__main__":

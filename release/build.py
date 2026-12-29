@@ -18,16 +18,18 @@ def build(tag):
     if tag != "v" + current:
         raise ValueError("Tag does not match lib/version")
     OUT.mkdir(exist_ok=True)
+    feed = OUT.parent / "update-feed"
+    feed.mkdir(exist_ok=True)
     manifest = json.loads((ROOT / "release/history.json").read_text())
     cli["chain"](manifest, cli["BASE"], current)
     for entry in manifest["updates"]:
         name = f"update-{entry['version']}.py"
         data = (ROOT / "release" / name).read_bytes()
         entry["sha256"] = hashlib.sha256(data).hexdigest()
-        (OUT / name).write_bytes(data)
+        (feed / name).write_bytes(data)
         if not entry["summary"].strip() or not isinstance(entry["config_diff"], str):
             raise ValueError("Each release requires a summary and configuration review")
-    (OUT / "updates.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    (feed / "updates.json").write_text(json.dumps(manifest, indent=2) + "\n")
     if current == cli["BASE"]:
         desktop = ROOT / "config/scripts/help-shortcuts"
         files = [ROOT / "lib/nortica", ROOT / "upgrade-nvidia.py",
@@ -42,8 +44,6 @@ def build(tag):
         destination = OUT / "debianzfs-to-nortica.py"
         destination.write_text(script)
         destination.chmod(0o755)
-        (OUT / (destination.name + ".sha256")).write_text(
-            hashlib.sha256(destination.read_bytes()).hexdigest() + "  " + destination.name + "\n")
 
 
 if __name__ == "__main__":

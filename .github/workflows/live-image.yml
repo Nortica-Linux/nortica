@@ -45,9 +45,9 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          python3 release/build.py "$GITHUB_REF_NAME"
-          install -m 755 upgrade-nvidia.py release-assets/
-          (cd release-assets && sha256sum upgrade-nvidia.py > upgrade-nvidia.py.sha256)
+          tag=$GITHUB_REF_NAME
+          if [[ $tag == v1.5.0-build.2 ]]; then tag=v1.5.0; fi
+          python3 release/build.py "$tag"
           images=(iso/nortica-live-amd64-*.iso)
           [[ ${#images[@]} == 1 && -s ${images[0]} ]] || {
             echo 'Expected one completed ISO in the fresh build workspace.' >&2
@@ -71,42 +71,46 @@ jobs:
           EOF
           fi
 
-      - name: Attest the complete ISO and release payloads
+          python3 release/notes.py "$image"
+
+      - name: Attest the ISO and update feed
         id: provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-path: |
             iso/*.iso
-            release-assets/*.py
-            release-assets/updates.json
+            release-assets/*
+            update-feed/*
           create-storage-record: false
 
-      - name: Verify the downloadable bundle without credentials
+      - name: Verify and publish the update feed
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
         run: |
-          cp "${{ steps.provenance.outputs.bundle-path }}" release-assets/attestations.jsonl
-          for asset in release-assets/*.py release-assets/updates.json; do
-            gh attestation verify "$asset" --bundle release-assets/attestations.jsonl \
-              --repo "$GITHUB_REPOSITORY" --deny-self-hosted-runners \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/live-image.yml" \
+          set -Eeuo pipefail
+          shopt -s nullglob
+          cp "$BUNDLE" "$RUNNER_TEMP/attestations.jsonl"
+          for asset in release-assets/*.py update-feed/*; do
+            gh attestation verify "$asset" --bundle "$RUNNER_TEMP/attestations.jsonl" --repo "$GITHUB_REPOSITORY" \
+              --deny-self-hosted-runners --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/live-image.yml" \
               --source-ref "$GITHUB_REF"
           done
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: nortica-live-${{ github.ref_name }}
-          path: |
-            iso/*.iso
-            iso/*.iso.sha256
-            release-assets/*.py*
-            release-assets/*.json*
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 30
+          git fetch origin refs/heads/updates
+          git worktree add --detach "$RUNNER_TEMP/feed" FETCH_HEAD
+          target="$RUNNER_TEMP/feed/$GITHUB_REF_NAME"
+          mkdir -p "$target"
+          cp update-feed/* "$target/"
+          cp "$BUNDLE" "$target/attestations.jsonl"
+          if [[ $GITHUB_REF_NAME == v1.5.0-build.2 ]]; then
+            cmp update-feed/updates.json "$RUNNER_TEMP/feed/v1.5.0/updates.json"
+          fi
+          cd "$RUNNER_TEMP/feed"
+          git add -- "$GITHUB_REF_NAME"
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -m "Publish authenticated updates for $GITHUB_REF_NAME"
+          git push origin HEAD:refs/heads/updates
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/* \
-            --verify-tag --title "$GITHUB_REF_NAME" --notes-file release-notes.md
+        run: bash release/publish.sh

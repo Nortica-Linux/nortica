@@ -15,7 +15,7 @@ import tempfile
 import time
 
 REPO = "Nortica-Linux/nortica"
-RELEASES = f"https://github.com/{REPO}/releases"
+FEED = f"https://raw.githubusercontent.com/{REPO}/updates"
 WORKFLOW = REPO + "/.github/workflows/live-image.yml"
 ROOT = "zroot/ROOT/debian"
 STATE = Path("/var/lib/nortica")
@@ -142,7 +142,7 @@ def update(check):
         require(tag.startswith("v") and not latest["prerelease"] and not latest["draft"],
                 "Expected a stable public release")
         version(tag[1:])
-        base = f"{RELEASES}/download/{tag}/"
+        base = f"{FEED}/{tag}/"
         bundle = work / "attestations.jsonl"
         fetch(base + bundle.name, bundle)
         manifest = work / "updates.json"

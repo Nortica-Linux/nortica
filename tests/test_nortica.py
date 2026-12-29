@@ -36,11 +36,13 @@ class NorticaTests(unittest.TestCase):
 
     def test_release_bundle_and_tag_guard(self):
         builder = load(ROOT / "release/build.py")
-        builder.OUT = self.root
+        builder.OUT = self.root / "assets"
         with self.assertRaises(ValueError):
             builder.build("v1.6.0")
         builder.build("v1.5.0")
-        script = load(self.root / "debianzfs-to-nortica.py")
+        self.assertEqual([p.name for p in builder.OUT.iterdir()], ["debianzfs-to-nortica.py"])
+        self.assertTrue((self.root / "update-feed/updates.json").is_file())
+        script = load(builder.OUT / "debianzfs-to-nortica.py")
         self.assertEqual(script.module("nortica").WORKFLOW, self.cli.WORKFLOW)
         self.assertEqual(script.module("upgrade-nvidia.py").ROOT, self.cli.ROOT)
         self.assertEqual(script.ASSETS["nortica"], (ROOT / "lib/nortica").read_bytes())
@@ -79,6 +81,7 @@ class NorticaTests(unittest.TestCase):
             if args[-1] == "--apply" and fail:
                 raise RuntimeError("interrupted")
         def fetch(url, path):
+            self.assertEqual(url, "https://raw.githubusercontent.com/Nortica-Linux/nortica/updates/v1.10.0/" + path.name)
             path.write_text(json.dumps(self.manifest) if path.name == "updates.json"
                             else path.name.removeprefix("update-").removesuffix(".py"))
         with patch.object(cli, "run", run), patch.object(cli, "fetch", fetch), \
