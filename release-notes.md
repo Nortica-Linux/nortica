@@ -1,10 +1,10 @@
-# Nortica Linux v1.5.2
+# Nortica Linux v1.5.3
 
-Fresh installations and the live desktop now remove the broken `bar` placeholder widget and pre-enable **ZFS Info**, **Service Failures**, and **Updates** next to **Workspaces** on the default top bar.
+`nortica --check` and `nortica --update` are now quiet by default and print full verification and configuration details only with `-v` / `--verbose`. Fresh installations also name the Nortica Noctalia plugin source **Nortica**.
 
-## Upgrading from v1.5.1
+## Upgrading from v1.5.2
 
-Run `sudo nortica --update`. This update leaves your existing Noctalia settings alone. To adopt the new default bar layout manually, remove `"bar"` from your top bar in Noctalia settings and enable **ZFS Info**, **Service Failures**, and **Updates** from the `nortica` plugin source.
+Run `sudo nortica --update` to update `/usr/bin/nortica`. Existing Noctalia settings are preserved; to rename the plugin source from `nortica` to `Nortica`, edit it in Noctalia’s plugin settings or run `nortica --check -v` for the diff.
 
 ## Install
 

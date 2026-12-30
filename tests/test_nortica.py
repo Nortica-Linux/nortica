@@ -209,3 +209,30 @@ class NorticaTests(unittest.TestCase):
                 self.assertEqual(new.read_bytes(), b"new")
             if kind == "collision":
                 self.assertEqual(new.read_bytes(), b"custom")
+
+    def test_update_1_5_3_replaces_stock_cli_and_guards_modifications(self):
+        upd = load(ROOT / "release/update-1.5.3.py")
+        expected = (ROOT / "lib/nortica").read_bytes()
+        self.assertEqual(upd.decode_payload(), expected)
+        target = self.root / "nortica"
+        upd.TARGET = target
+        stock = b"stock"
+        upd.KNOWN_STOCK = {sha256(stock).hexdigest()}
+        target.write_bytes(stock)
+        upd.check()
+        upd.apply()
+        upd.verify()
+        self.assertEqual(target.read_bytes(), expected)
+        # Safe to retry after already applied
+        upd.check()
+        upd.apply()
+        upd.verify()
+        # Rejects locally modified file
+        target.write_bytes(b"custom")
+        with self.assertRaises(RuntimeError):
+            upd.check()
+        # Rejects symlink
+        target.unlink()
+        target.symlink_to(ROOT / "lib/nortica")
+        with self.assertRaises(RuntimeError):
+            upd.check()
