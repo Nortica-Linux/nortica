@@ -1,0 +1,12 @@
+{
+  "version": "1.5.1",
+  "updates": [
+    {
+      "from": "1.5.0",
+      "version": "1.5.1",
+      "summary": "Fresh installs enable the official, community and Nortica plugin sources in Noctalia. Existing settings are preserved.",
+      "config_diff": "Optional manual change to ~/.local/state/noctalia/settings.toml\nAdd only missing sources. Keep any custom entries and enabled plugins.\n--- a/.local/state/noctalia/settings.toml\n+++ b/.local/state/noctalia/settings.toml\n@@ -158,6 +158,24 @@ widget_order = [\n [nightlight]\n enabled = true\n \n+[[plugins.source]]\n+name = \"official\"\n+kind = \"git\"\n+location = \"https://github.com/noctalia-dev/official-plugins\"\n+enabled = true\n+\n+[[plugins.source]]\n+name = \"community\"\n+kind = \"git\"\n+location = \"https://github.com/noctalia-dev/community-plugins\"\n+enabled = true\n+\n+[[plugins.source]]\n+name = \"nortica\"\n+kind = \"git\"\n+location = \"https://github.com/Nortica-Linux/noctalia-plugins\"\n+enabled = true\n+\n [shell]\n screen_time_enabled = true\n telemetry_enabled = false\n",
+      "sha256": "5d21d0099ec2333ad5426191f3476cbc7bc2386f7443122810febfa3c98b4fc6"
+    }
+  ]
+}
