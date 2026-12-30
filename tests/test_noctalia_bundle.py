@@ -45,7 +45,7 @@ class NoctaliaBundleTests(unittest.TestCase):
             for name, repo in [
                 ("official", "noctalia-dev/official-plugins"),
                 ("community", "noctalia-dev/community-plugins"),
-                ("nortica", "Nortica-Linux/noctalia-plugins"),
+                ("Nortica", "Nortica-Linux/noctalia-plugins"),
             ]
         ])
         self.assertNotIn("secondary-screen", text)
@@ -81,7 +81,7 @@ class NoctaliaBundleTests(unittest.TestCase):
 
         self.assertIn('"$CONFIG_REPO_DIR/deploy.sh"', user_setup)
         self.assertIn('"$REPO_DIR/noctalia/settings.toml"', config_installer)
-        self.assertIn('noctalia/plugins/materialized/nortica', config_installer)
+        self.assertIn('noctalia/plugins/materialized/Nortica', config_installer)
         self.assertIn('for plugin in zfs-info service-failures updates; do', config_installer)
         self.assertIn('"$HOME/.zprofile"', dotfiles_deployer)
         self.assertIn('dotfiles/zsh/zprofile', dotfiles_deployer)

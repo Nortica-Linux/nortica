@@ -29,8 +29,19 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
-def run(*args, capture=False, **kwargs):
-    result = subprocess.run(args, check=True, text=True, stdout=subprocess.PIPE if capture else None, **kwargs)
+def run(*args, capture=False, quiet=False, **kwargs):
+    if quiet:
+        result = subprocess.run(
+            args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs
+        )
+        if result.returncode:
+            if result.stdout:
+                sys.stderr.write(result.stdout)
+            raise subprocess.CalledProcessError(result.returncode, args, output=result.stdout)
+        return result.stdout.strip()
+    result = subprocess.run(
+        args, check=True, text=True, stdout=subprocess.PIPE if capture else None, **kwargs
+    )
     if capture:
         return result.stdout.strip()
 
@@ -65,7 +76,7 @@ def lock():
         yield
 
 
-def preflight():
+def preflight(verbose=False):
     for path in ("/", "/boot", "/etc", "/usr", "/var/lib/dpkg", "/var/lib/nortica"):
         require(run("findmnt", "-nro", "SOURCE", "-T", path, capture=True) == ROOT,
                 f"Expected {ROOT} at {path}")
@@ -73,24 +84,25 @@ def preflight():
             "Check zpool status first")
     require(not run("dpkg", "--audit", capture=True), "Repair unfinished package operations first")
     require(shutil.disk_usage("/").free >= 3 * 1024**3, "Need at least 3 GiB free")
-    run("apt-get", "check")
+    run("apt-get", "check", quiet=not verbose)
 
 
-def begin(target):
+def begin(target, verbose=False):
     pending = STATE / "pending"
     if pending.exists():
         recorded, snap = pending.read_text().split()
         require(recorded == target, f"Finish interrupted update to {recorded} first")
-        run("zfs", "list", "-t", "snapshot", snap)
+        run("zfs", "list", "-t", "snapshot", snap, quiet=not verbose)
     else:
         snap = f"{ROOT}@before-nortica-{target}-{time.time_ns()}"
-        run("zfs", "snapshot", snap)
+        run("zfs", "snapshot", snap, quiet=not verbose)
         atomic(pending, f"{target} {snap}")
-    print("Recovery snapshot", snap, flush=True)
+    if verbose:
+        print("Recovery snapshot", snap, flush=True)
 
 
-def finish(target):
-    run("apt-get", "check")
+def finish(target, verbose=False):
+    run("apt-get", "check", quiet=not verbose)
     require(not run("dpkg", "--audit", capture=True), "Incomplete package transaction")
     atomic(STATE / target, (STATE / "pending").read_text().strip())
     atomic(VERSION, target)
@@ -103,10 +115,11 @@ def fetch(url, destination):
                "-w", "%{url_effective}", url, capture=True)
 
 
-def verify(path, bundle, tag):
+def verify(path, bundle, tag, verbose=False):
     run(GH, "attestation", "verify", path, "--bundle", bundle, "--repo", REPO,
         "--signer-workflow", WORKFLOW, "--source-ref", "refs/tags/" + tag,
         "--deny-self-hosted-runners", "--predicate-type", "https://slsa.dev/provenance/v1",
+        quiet=not verbose,
         env={"PATH": "/usr/bin:/bin", "HOME": str(path.parent), "GH_NO_UPDATE_NOTIFIER": "1"})
 
 
@@ -127,12 +140,13 @@ def chain(manifest, current, latest):
     return pending
 
 
-def update(check):
+def update(check, verbose=False):
     current = installed()
     marker = STATE / "pending"
     if marker.exists() and marker.read_text().split()[0] == current and not check:
         marker.unlink()  # Interrupted after the atomic version commit.
-    print("Installed Nortica", current, flush=True)
+    if verbose:
+        print("Installed Nortica", current, flush=True)
     with tempfile.TemporaryDirectory() as directory:
         work = Path(directory)
         latest = json.loads(run("curl", "-q", "-fsS", "--max-time", "30",
@@ -147,32 +161,47 @@ def update(check):
         fetch(base + bundle.name, bundle)
         manifest = work / "updates.json"
         fetch(base + manifest.name, manifest)
-        verify(manifest, bundle, tag)
+        verify(manifest, bundle, tag, verbose=verbose)
         steps = chain(json.loads(manifest.read_text()), current, tag[1:])
         if not steps:
-            print("Nortica is up to date.")
+            print(f"Nortica {current} is up to date.", flush=True)
             return
         for step in steps:
             target = step["version"]
             script = work / f"update-{target}.py"
             fetch(base + script.name, script)
-            verify(script, bundle, tag)
+            verify(script, bundle, tag, verbose=verbose)
             require(hashlib.sha256(script.read_bytes()).hexdigest() == step["sha256"],
                     "Update digest mismatch")
-            print(target, step["summary"], step["config_diff"], sep="\n", flush=True)
-        if check or input("Apply these updates? [y/N] ").strip().lower() != "y":
+        noun = "update" if len(steps) == 1 else "updates"
+        print(f"Nortica {current} -> {steps[-1]['version']} ({len(steps)} {noun} available)", flush=True)
+        has_config_diff = False
+        for step in steps:
+            print(f"  {step['version']}  {step['summary']}", flush=True)
+            if step["config_diff"].strip():
+                has_config_diff = True
+                if verbose:
+                    print(step["config_diff"], flush=True)
+        if check:
+            if has_config_diff and not verbose:
+                print("\nRun 'nortica --check -v' for optional configuration changes.", flush=True)
+            return
+        if input("Apply these updates? [y/N] ").strip().lower() != "y":
             return
         for step in steps:
             target = step["version"]
             script = work / f"update-{target}.py"
-            preflight()
-            run(sys.executable, "-I", script, "--check")
-            begin(target)
-            run(sys.executable, "-I", script, "--apply")
-            run(sys.executable, "-I", script, "--verify")
-            finish(target)
-            print("Installed", target, flush=True)
-        print("Review the configuration suggestions above. Reboot after driver updates.")
+            preflight(verbose=verbose)
+            run(sys.executable, "-I", script, "--check", quiet=not verbose)
+            begin(target, verbose=verbose)
+            run(sys.executable, "-I", script, "--apply", quiet=not verbose)
+            run(sys.executable, "-I", script, "--verify", quiet=not verbose)
+            finish(target, verbose=verbose)
+            if verbose:
+                print("Installed", target, flush=True)
+        print(f"Updated Nortica to {steps[-1]['version']}.", flush=True)
+        if has_config_diff and not verbose:
+            print("Run 'nortica --check -v' for optional configuration changes.", flush=True)
 
 
 def windows_time():
@@ -197,11 +226,12 @@ def main():
     group.add_argument("--check", action="store_true", help="preview distribution updates")
     group.add_argument("--update", action="store_true", help="apply distribution fixes")
     group.add_argument("--enable-windows-time", action="store_true", help="sync time and set the RTC to local time")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show verification and command details")
     args = parser.parse_args()
     if args.version:
         print("Nortica", installed())
     elif args.check:
-        update(True)
+        update(True, verbose=args.verbose)
     elif os.geteuid():
         os.execv("/usr/bin/sudo", ["sudo", "/usr/bin/nortica", *sys.argv[1:]])
     else:
@@ -210,7 +240,7 @@ def main():
             if args.enable_windows_time:
                 windows_time()
             else:
-                update(False)
+                update(False, verbose=args.verbose)
 
 
 if __name__ == "__main__":

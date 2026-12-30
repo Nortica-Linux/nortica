@@ -1,5 +1,7 @@
 """No host services or disks are changed by these tests."""
+from contextlib import redirect_stdout
 from hashlib import sha256
+import io
 import importlib.machinery
 import importlib.util
 import json
@@ -87,6 +89,39 @@ class NorticaTests(unittest.TestCase):
             self.assertEqual(args[args.index("--signer-workflow")+1],
                              "Nortica-Linux/nortica/.github/workflows/live-image.yml")
             self.assertNotIn("GH_TOKEN", run.call_args.kwargs["env"])
+            self.assertTrue(run.call_args.kwargs["quiet"])
+            self.cli.verify(self.root / "file", self.root / "bundle", "v1.6.0", verbose=True)
+            self.assertFalse(run.call_args.kwargs["quiet"])
+
+    def test_quiet_default_and_verbose_output(self):
+        cli = self.cli
+        def run(*args, **kwargs):
+            if args[0] == "curl":
+                return json.dumps(dict(tag_name="v1.10.0", prerelease=False, draft=False))
+        def fetch(url, path):
+            path.write_text(json.dumps(self.manifest) if path.name == "updates.json"
+                            else path.name.removeprefix("update-").removesuffix(".py"))
+        with patch.object(cli, "run", run), patch.object(cli, "fetch", fetch):
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                cli.update(True)
+            quiet_out = buf.getvalue()
+            self.assertIn("Nortica 1.5.0 -> 1.10.0 (2 updates available)", quiet_out)
+            self.assertNotIn("+ manual", quiet_out)
+            self.assertIn("nortica --check -v", quiet_out)
+
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                cli.update(True, verbose=True)
+            verbose_out = buf.getvalue()
+            self.assertIn("Installed Nortica 1.5.0", verbose_out)
+            self.assertIn("+ manual", verbose_out)
+
+            cli.VERSION.write_text("1.10.0\n")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                cli.update(True)
+            self.assertEqual(buf.getvalue().strip(), "Nortica 1.10.0 is up to date.")
 
     def test_check_tampering_and_interrupted_retry(self):
         cli = self.cli
