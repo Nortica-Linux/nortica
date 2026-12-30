@@ -1,11 +1,17 @@
 {
-  "version": "1.5.1",
+  "version": "1.5.2",
   "updates": [
     {
       "from": "1.5.0",
       "version": "1.5.1",
       "summary": "Fresh installs enable the official, community and Nortica plugin sources in Noctalia. Existing settings are preserved.",
       "config_diff": "Optional manual change to ~/.local/state/noctalia/settings.toml\nAdd only missing sources. Keep any custom entries and enabled plugins.\n--- a/.local/state/noctalia/settings.toml\n+++ b/.local/state/noctalia/settings.toml\n@@ -158,6 +158,24 @@ widget_order = [\n [nightlight]\n enabled = true\n \n+[[plugins.source]]\n+name = \"official\"\n+kind = \"git\"\n+location = \"https://github.com/noctalia-dev/official-plugins\"\n+enabled = true\n+\n+[[plugins.source]]\n+name = \"community\"\n+kind = \"git\"\n+location = \"https://github.com/noctalia-dev/community-plugins\"\n+enabled = true\n+\n+[[plugins.source]]\n+name = \"nortica\"\n+kind = \"git\"\n+location = \"https://github.com/Nortica-Linux/noctalia-plugins\"\n+enabled = true\n+\n [shell]\n screen_time_enabled = true\n telemetry_enabled = false\n"
+    },
+    {
+      "from": "1.5.1",
+      "version": "1.5.2",
+      "summary": "Fresh installs remove the broken placeholder bar widget and ship ZFS Info, Service Failures and Updates on the default bar. Existing settings are preserved.",
+      "config_diff": "Optional manual change to ~/.local/state/noctalia/settings.toml\nRemove the unused \"bar\" entry and enable ZFS Info, Service Failures and Updates from the Nortica plugin catalog.\n--- a/.local/state/noctalia/settings.toml\n+++ b/.local/state/noctalia/settings.toml\n@@ -8,7 +8,7 @@ order = [ \"Topbar\" ]\n     margin_edge = 4\n     margin_ends = 8\n     scale = 1.1000000089406967\n-    start = [ \"workspaces\", \"bar\" ]\n+    start = [ \"workspaces\", \"zfs-info\", \"service-failures\", \"updates\" ]\n     thickness = 39\n \n [idle]\n@@ -158,6 +158,9 @@ widget_order = [\n [nightlight]\n enabled = true\n \n+[plugins]\n+enabled = [ \"nortica/zfs-info\", \"nortica/service-failures\", \"nortica/updates\" ]\n+\n [[plugins.source]]\n name = \"official\"\n kind = \"git\"\n@@ -199,6 +202,15 @@ address = \"Linz, Austria\"\n [widget.clock]\n scale = 1.3\n \n+[widget.service-failures]\n+type = \"nortica/service-failures:status\"\n+\n+[widget.updates]\n+type = \"nortica/updates:status\"\n+\n [widget.workspaces]\n capsule = true\n hide_when_empty = true\n+\n+[widget.zfs-info]\n+type = \"nortica/zfs-info:status\"\n"
     }
   ]
 }

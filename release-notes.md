@@ -1,10 +1,10 @@
-# Nortica Linux v1.5.1
+# Nortica Linux v1.5.2
 
-Fresh installations and the live desktop now include the Nortica plugin catalog alongside Noctalia’s official and community catalogs. You can install **Nortica Ticket** from the plugin store.
+Fresh installations and the live desktop now remove the broken `bar` placeholder widget and pre-enable **ZFS Info**, **Service Failures**, and **Updates** next to **Workspaces** on the default top bar.
 
-## Upgrading from v1.5.0
+## Upgrading from v1.5.1
 
-Run `sudo nortica --update`. This update leaves your desktop settings alone. To add the catalog manually, use `https://github.com/Nortica-Linux/noctalia-plugins` as a Git source in Noctalia.
+Run `sudo nortica --update`. This update leaves your existing Noctalia settings alone. To adopt the new default bar layout manually, remove `"bar"` from your top bar in Noctalia settings and enable **ZFS Info**, **Service Failures**, and **Updates** from the `nortica` plugin source.
 
 ## Install
 

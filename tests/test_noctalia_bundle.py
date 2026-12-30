@@ -26,7 +26,19 @@ class NoctaliaBundleTests(unittest.TestCase):
         wallpaper = settings["wallpaper"]
 
         plugins = settings["plugins"]
-        self.assertFalse(plugins.get("enabled"))
+        self.assertEqual(
+            plugins.get("enabled"),
+            ["nortica/zfs-info", "nortica/service-failures", "nortica/updates"],
+        )
+        self.assertEqual(
+            settings["bar"]["Topbar"]["start"],
+            ["workspaces", "zfs-info", "service-failures", "updates"],
+        )
+        self.assertNotIn("bar", settings["bar"]["Topbar"]["start"])
+        widgets = settings["widget"]
+        self.assertEqual(widgets["zfs-info"]["type"], "nortica/zfs-info:status")
+        self.assertEqual(widgets["service-failures"]["type"], "nortica/service-failures:status")
+        self.assertEqual(widgets["updates"]["type"], "nortica/updates:status")
         self.assertEqual(plugins["source"], [
             {"name": name, "kind": "git", "enabled": True,
              "location": f"https://github.com/{repo}"}
@@ -69,6 +81,8 @@ class NoctaliaBundleTests(unittest.TestCase):
 
         self.assertIn('"$CONFIG_REPO_DIR/deploy.sh"', user_setup)
         self.assertIn('"$REPO_DIR/noctalia/settings.toml"', config_installer)
+        self.assertIn('noctalia/plugins/materialized/nortica', config_installer)
+        self.assertIn('for plugin in zfs-info service-failures updates; do', config_installer)
         self.assertIn('"$HOME/.zprofile"', dotfiles_deployer)
         self.assertIn('dotfiles/zsh/zprofile', dotfiles_deployer)
         self.assertIn('"$TARGET$home/.local/nortica-config"', target_setup)

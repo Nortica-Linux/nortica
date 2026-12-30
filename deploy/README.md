@@ -7,8 +7,10 @@ and refreshable user scripts live in the pinned
 checkout at `~/.local/nortica-config`; temporary package deployment scripts
 are removed before reboot.
 
-Noctalia uses Gruvbox and enables the official, community and Nortica plugin
-sources. Users can add Nortica Ticket from the plugin store.
+Noctalia uses Gruvbox, enables the official, community and Nortica plugin
+sources, and pre-enables **ZFS Info**, **Service Failures**, and **Updates** on
+the default bar alongside **Workspaces**. Additional Nortica plugins such as
+**Nortica Ticket** and **VM Info** can be installed from the plugin store.
 The Nortica wallpaper is installed at `/opt/media/wall/nortica.png`, which is
 also the configured default. The installer assigns `/opt/media/wall` to the
 configured sudo user. Existing `~/.local/state/noctalia/settings.toml` files
