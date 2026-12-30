@@ -1,5 +1,5 @@
 # Config release tag/commit, or latest to follow config's main branch.
-CONFIG_VERSION = v1.5.0
+CONFIG_VERSION = 1cbce22cfdd37a18ef1a9c450fce27363fc217e2
 export CONFIG_VERSION
 DOCKER ?= docker
 

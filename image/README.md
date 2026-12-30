@@ -61,7 +61,7 @@ access. From the repository root, run `make` or `make iso`. This starts a
 privileged Debian Trixie container with host networking, read-only source,
 and writable mounts for `.build/` and `iso/`. Only build trusted sources.
 
-The Makefile pins `CONFIG_VERSION` to config tag `v1.5.0`. Override it for one build with
+The Makefile pins `CONFIG_VERSION` to config commit `1cbce22cfdd37a18ef1a9c450fce27363fc217e2`. Override it for one build with
 `make iso CONFIG_VERSION=<tag-or-commit>` or use `CONFIG_VERSION=latest` to
 fetch the current `main`. Package versions still depend on the Debian,
 backports and Noctalia repositories at build time.
